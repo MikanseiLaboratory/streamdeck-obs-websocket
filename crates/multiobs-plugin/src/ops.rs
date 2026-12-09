@@ -379,6 +379,9 @@ pub fn catalog_refresh_for(event: &Event) -> CatalogRefresh {
         | Event::SourceFilterRemoved(_)
         | Event::SourceFilterNameChanged(_)
         | Event::SourceFilterListReindexed(_) => CatalogRefresh::Resource("filters"),
+        Event::SceneItemCreated(_)
+        | Event::SceneItemRemoved(_)
+        | Event::SceneItemListReindexed(_) => CatalogRefresh::Resource("sceneItems"),
         Event::SceneCollectionListChanged(_) => CatalogRefresh::Resource("collections"),
         Event::ProfileListChanged(_) => CatalogRefresh::Resource("profiles"),
         Event::CurrentSceneCollectionChanged(_) => CatalogRefresh::All,
@@ -1095,6 +1098,39 @@ pub async fn catalog(
             .scenes
             .into_iter()
             .map(|scene| scene.scene_name)
+            .collect(),
+        "sources" => {
+            let mut names: Vec<String> = client
+                .scenes()
+                .get_scene_list(&GetSceneList::new())
+                .await
+                .map_err(text)?
+                .scenes
+                .into_iter()
+                .map(|scene| scene.scene_name)
+                .collect();
+            names.extend(
+                client
+                    .inputs()
+                    .get_input_list(&GetInputList::new())
+                    .await
+                    .map_err(text)?
+                    .inputs
+                    .into_iter()
+                    .map(|input| input.input_name),
+            );
+            names.sort();
+            names.dedup();
+            names
+        }
+        "sceneItems" => client
+            .scene_items()
+            .get_scene_item_list(&GetSceneItemList::new().scene_name(&params.scene_name))
+            .await
+            .map_err(text)?
+            .scene_items
+            .into_iter()
+            .map(|item| item.source_name)
             .collect(),
         "inputs" => client
             .inputs()

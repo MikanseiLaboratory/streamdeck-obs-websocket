@@ -106,27 +106,31 @@ impl ActionKind {
         }
     }
 
-    pub fn catalog_resource(self) -> Option<&'static str> {
+    /// Catalogs shown by the property inspector, keyed by the setting field
+    /// that consumes them.
+    pub fn catalog_resources(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Scene | Self::Source | Self::Screenshot => Some("scenes"),
-            Self::Mute
-            | Self::Volume
-            | Self::RefreshBrowser
+            Self::Scene => &[("sceneName", "scenes")],
+            Self::Source => &[("sceneName", "scenes"), ("sourceName", "sceneItems")],
+            Self::Mute => &[("inputName", "inputs")],
+            Self::Filter => &[("sourceName", "sources"), ("filterName", "filters")],
+            Self::Collection => &[("collectionName", "collections")],
+            Self::Profile => &[("profileName", "profiles")],
+            Self::Screenshot | Self::Projector => &[("sourceName", "sources")],
+            Self::Hotkey => &[("hotkeyName", "hotkeys")],
+            Self::RefreshBrowser
             | Self::RefreshCapture
             | Self::Media
+            | Self::Volume
             | Self::Monitor
             | Self::MediaJog
             | Self::Balance
-            | Self::SyncOffset => Some("inputs"),
-            Self::Filter => Some("filters"),
-            Self::Collection => Some("collections"),
-            Self::Profile => Some("profiles"),
-            Self::Hotkey => Some("hotkeys"),
+            | Self::SyncOffset => &[("inputName", "inputs")],
             Self::StudioTransition | Self::Transition | Self::Tbar | Self::TransitionDuration => {
-                Some("transitions")
+                &[("transitionName", "transitions")]
             }
-            Self::Output => Some("outputs"),
-            _ => None,
+            Self::Output => &[("outputName", "outputs")],
+            _ => &[],
         }
     }
 }

@@ -326,6 +326,33 @@ async fn response_data(
                 }),
             )
         }
+        "GetSceneTransitionList" => {
+            let scenes = scenes.lock().await;
+            (
+                true,
+                json!({
+                    "currentSceneTransitionName": scenes.transition,
+                    "currentSceneTransitionUuid": "33333333-3333-3333-3333-333333333333",
+                    "currentSceneTransitionKind": "fade_transition",
+                    "transitions": [
+                        {
+                            "transitionName": "Fade",
+                            "transitionUuid": "33333333-3333-3333-3333-333333333333",
+                            "transitionKind": "fade_transition",
+                            "transitionFixed": false,
+                            "transitionConfigurable": true
+                        },
+                        {
+                            "transitionName": "Wipe",
+                            "transitionUuid": "44444444-4444-4444-4444-444444444444",
+                            "transitionKind": "wipe_transition",
+                            "transitionFixed": false,
+                            "transitionConfigurable": true
+                        }
+                    ]
+                }),
+            )
+        }
         "SetCurrentSceneTransition" => {
             if let Some(name) = request_data
                 .and_then(|data| data.get("transitionName"))
@@ -375,6 +402,54 @@ async fn response_data(
         "GetInputAudioBalance" => (true, json!({"inputAudioBalance": 0.5})),
         "GetInputAudioSyncOffset" => (true, json!({"inputAudioSyncOffset": 0})),
         "GetInputAudioMonitorType" => (true, json!({"monitorType": "OBS_MONITORING_TYPE_NONE"})),
+        "GetInputList" => (
+            true,
+            json!({
+                "inputs": [{
+                    "inputName": "Mic",
+                    "inputUuid": "55555555-5555-5555-5555-555555555555",
+                    "inputKind": "wasapi_input_capture",
+                    "unversionedInputKind": "wasapi_input_capture",
+                    "inputKindCaps": 0
+                }]
+            }),
+        ),
+        "GetSceneItemList" => (
+            true,
+            json!({
+                "sceneItems": [{
+                    "sceneItemId": 1,
+                    "sceneItemIndex": 0,
+                    "sceneItemEnabled": true,
+                    "sceneItemLocked": false,
+                    "sceneItemTransform": {
+                        "sourceWidth": 1920.0,
+                        "sourceHeight": 1080.0,
+                        "positionX": 0.0,
+                        "positionY": 0.0,
+                        "rotation": 0.0,
+                        "scaleX": 1.0,
+                        "scaleY": 1.0,
+                        "width": 1920.0,
+                        "height": 1080.0,
+                        "alignment": 0,
+                        "boundsType": 0,
+                        "boundsAlignment": 0,
+                        "boundsWidth": 0.0,
+                        "boundsHeight": 0.0,
+                        "cropLeft": 0,
+                        "cropRight": 0,
+                        "cropTop": 0,
+                        "cropBottom": 0,
+                        "cropToBounds": false
+                    },
+                    "sceneItemBlendMode": 0,
+                    "sourceName": "Camera",
+                    "sourceUuid": "66666666-6666-6666-6666-666666666666",
+                    "sourceType": 0
+                }]
+            }),
+        ),
         "GetSceneList" => {
             let scenes = scenes.lock().await;
             let mut body = json!({

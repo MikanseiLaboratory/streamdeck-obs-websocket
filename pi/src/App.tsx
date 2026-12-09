@@ -117,39 +117,40 @@ const KIND_FIELDS: Record<string, Array<keyof ActionParams>> = {
   raw: ["requestType", "requestData"],
   rawbatch: ["batchRequests", "haltOnFailure"],
   transition: ["transitionName", "transitionDurationMs", "overlay"],
-  studiotransition: ["transitionName", "transitionDurationMs"],
+  studiotransition: ["transitionName", "transitionDurationMs", "overlay"],
   projector: ["projectorType", "sourceName", "monitorIndex", "projectorGeometry"],
   output: ["outputName"],
   monitor: ["inputName", "monitorType"],
   tbar: ["transitionName", "dialStep"],
   transitionduration: ["transitionName", "dialStep"],
-  mediajog: ["inputName", "dialStep"],
+  mediajog: ["inputName", "mediaAction", "dialStep"],
   balance: ["inputName", "dialStep"],
   syncoffset: ["inputName", "dialStep"]
 };
 
-const CATALOG: Record<string, string> = {
-  scene: "scenes",
-  source: "scenes",
-  mute: "inputs",
-  filter: "filters",
-  collection: "collections",
-  profile: "profiles",
-  screenshot: "scenes",
-  hotkey: "hotkeys",
-  refreshbrowser: "inputs",
-  refreshcapture: "inputs",
-  media: "inputs",
-  volume: "inputs",
-  transition: "transitions",
-  studiotransition: "transitions",
-  output: "outputs",
-  monitor: "inputs",
-  tbar: "transitions",
-  transitionduration: "transitions",
-  mediajog: "inputs",
-  balance: "inputs",
-  syncoffset: "inputs"
+const FIELD_CATALOG: Record<string, Partial<Record<keyof ActionParams, string>>> = {
+  scene: { sceneName: "scenes" },
+  source: { sceneName: "scenes", sourceName: "sceneItems" },
+  mute: { inputName: "inputs" },
+  filter: { sourceName: "sources", filterName: "filters" },
+  collection: { collectionName: "collections" },
+  profile: { profileName: "profiles" },
+  screenshot: { sourceName: "sources" },
+  hotkey: { hotkeyName: "hotkeys" },
+  refreshbrowser: { inputName: "inputs" },
+  refreshcapture: { inputName: "inputs" },
+  media: { inputName: "inputs" },
+  volume: { inputName: "inputs" },
+  transition: { transitionName: "transitions" },
+  studiotransition: { transitionName: "transitions" },
+  projector: { sourceName: "sources" },
+  output: { outputName: "outputs" },
+  monitor: { inputName: "inputs" },
+  tbar: { transitionName: "transitions" },
+  transitionduration: { transitionName: "transitions" },
+  mediajog: { inputName: "inputs" },
+  balance: { inputName: "inputs" },
+  syncoffset: { inputName: "inputs" }
 };
 
 const CONFIG_WINDOW = "obs-websocket-config";
@@ -161,7 +162,7 @@ export function App() {
   const action = useSettings<ActionSettings>(actionDefaults);
   const send = useSendToPlugin();
   const [statuses, setStatuses] = useState<LiveInstance[]>([]);
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [catalogs, setCatalogs] = useState<Record<string, CatalogItem[]>>({});
   const settingsRef = useRef(global.settings);
   const statusRef = useRef(statuses);
   const listenersRef = useRef(new Set<(instances: LiveInstance[]) => void>());
@@ -171,16 +172,19 @@ export function App() {
   statusRef.current = statuses;
   sendRef.current = send;
 
-  usePluginMessage((payload: { type?: string; instances?: LiveInstance[]; items?: CatalogItem[]; payload?: { type?: string; instances?: LiveInstance[]; items?: CatalogItem[] } }) => {
+  usePluginMessage((payload: { type?: string; field?: string; instances?: LiveInstance[]; items?: CatalogItem[]; payload?: { type?: string; field?: string; instances?: LiveInstance[]; items?: CatalogItem[] } }) => {
     const body = payload.type ? payload : payload.payload;
     if (!body) return;
     const instances = body.instances;
     const items = body.items;
+    const field = body.field;
     if (body.type === "status" && instances) {
       setStatuses((previous) => (sameJson(previous, instances) ? previous : instances));
     }
-    if (body.type === "catalog" && items) {
-      setCatalog((previous) => (sameJson(previous, items) ? previous : items));
+    if (body.type === "catalog" && field && items) {
+      setCatalogs((previous) =>
+        sameJson(previous[field], items) ? previous : { ...previous, [field]: items }
+      );
     }
   });
 
@@ -214,26 +218,36 @@ export function App() {
 
   const target = action.settings.common?.target ?? { kind: "all" };
   const targetKey = JSON.stringify(target);
-  const sourceKey = JSON.stringify(
-    action.settings.common?.sharedParams === false
-      ? Object.entries(action.settings.params ?? {}).map(([id, params]) => [id, params?.sourceName ?? ""])
-      : action.settings.shared?.sourceName ?? ""
-  );
+  const catalogFields = FIELD_CATALOG[kind] ?? {};
+  const catalogKey = JSON.stringify({
+    shared: {
+      sceneName: action.settings.shared?.sceneName ?? "",
+      sourceName: action.settings.shared?.sourceName ?? ""
+    },
+    perInstance:
+      action.settings.common?.sharedParams === false
+        ? Object.entries(action.settings.params ?? {}).map(([id, params]) => [
+            id,
+            params?.sceneName ?? "",
+            params?.sourceName ?? ""
+          ])
+        : null
+  });
 
   useEffect(() => {
     // The plugin pushes catalogs when OBS changes and when the inspector
     // appears. Re-querying on a timer replaced whole lists every 1.5 s and
     // made dropdowns impossible to use, so only ask on focus and when the
     // parameters that decide the list change.
-    const resource = CATALOG[kind];
+    const fields = Object.entries(catalogFields);
     const refresh = () => {
       send({ type: "ready" });
-      if (resource) send({ type: "query", resource });
+      for (const [field, resource] of fields) send({ type: "query", resource, field });
     };
     refresh();
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [send, kind, targetKey, sourceKey]);
+  }, [send, kind, targetKey, catalogKey]);
 
   const fields = KIND_FIELDS[kind] ?? [];
   const instances = global.settings.instances ?? [];
@@ -314,7 +328,7 @@ export function App() {
           groups={groups}
           settings={action.settings}
           setSettings={action.setSettings}
-          catalog={catalog}
+          catalogs={catalogs}
         />
       )}
       <div className="sdpi-heading">Connections</div>
@@ -443,7 +457,7 @@ function Params({
   groups,
   settings,
   setSettings,
-  catalog
+  catalogs
 }: {
   kind: string;
   fields: Array<keyof ActionParams>;
@@ -453,7 +467,7 @@ function Params({
   groups: TargetGroup[];
   settings: ActionSettings;
   setSettings: (next: ActionSettings | ((previous: ActionSettings) => ActionSettings)) => void;
-  catalog: CatalogItem[];
+  catalogs: Record<string, CatalogItem[]>;
 }) {
   const targeted = useMemo(() => instancesForTarget(instances, groups, target), [instances, groups, target]);
   const [selectedId, setSelectedId] = useState(targeted[0]?.id ?? "");
@@ -486,8 +500,15 @@ function Params({
     });
   };
 
-  const suggestions = useMemo(() => catalog.map((item) => item.name), [catalog]);
-  const partial = catalog.filter((item) => item.missingOn.length > 0);
+  const partial = useMemo(() => {
+    const unique = new Map<string, CatalogItem>();
+    for (const items of Object.values(catalogs)) {
+      for (const item of items) {
+        if (item.missingOn.length > 0 && !unique.has(item.name)) unique.set(item.name, item);
+      }
+    }
+    return [...unique.values()];
+  }, [catalogs]);
 
   return (
     <>
@@ -530,11 +551,11 @@ function Params({
           kind={kind}
           fields={fields}
           params={editor.params}
-          suggestions={suggestions}
+          catalogs={catalogs}
           onChange={(params) => write(editor.id, params)}
         />
       ))}
-      {kind === "transition" &&
+      {(kind === "transition" || kind === "studiotransition") &&
         editors.map((editor) => (
           <TransitionSettingsEditor
             key={`transition-settings-${editor.id}`}
@@ -555,31 +576,24 @@ function ParamFields({
   kind,
   fields,
   params,
-  suggestions,
+  catalogs,
   onChange
 }: {
   kind: string;
   fields: Array<keyof ActionParams>;
   params: ActionParams;
-  suggestions: string[];
+  catalogs: Record<string, CatalogItem[]>;
   onChange: (params: ActionParams) => void;
 }) {
-  const listId = `suggestions-${kind}`;
   return (
     <>
-      <datalist id={listId}>
-        {suggestions.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
       {fields.map((field) => (
         <Field
           key={field}
           kind={kind}
           field={field}
           params={params}
-          listId={listId}
-          suggestions={suggestions}
+          suggestions={(catalogs[field] ?? []).map((item) => item.name)}
           onChange={onChange}
         />
       ))}
@@ -591,14 +605,12 @@ function Field({
   kind,
   field,
   params,
-  listId,
   suggestions,
   onChange
 }: {
   kind: string;
   field: keyof ActionParams;
   params: ActionParams;
-  listId: string;
   suggestions: string[];
   onChange: (params: ActionParams) => void;
 }) {
@@ -711,7 +723,6 @@ function Field({
         <input
           className="sdpi-item-value"
           type={numeric ? "number" : "text"}
-          list={catalogField ? listId : undefined}
           value={String(value)}
           step={numeric ? (integer ? "1" : "0.5") : undefined}
           onChange={(event) => onChange({ ...params, [field]: numeric ? Number(event.target.value) : event.target.value })}
