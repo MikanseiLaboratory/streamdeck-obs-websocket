@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   useGlobalSettings,
   usePluginMessage,
@@ -82,6 +82,19 @@ const globalDefaults: GlobalSettings = {
 
 type CatalogItem = { name: string; presentOn: string[]; missingOn: string[] };
 
+type TransitionDetails = {
+  type: "transitionSettings";
+  transition: string;
+  kind: string;
+  fixed: boolean;
+  configurable: boolean;
+  settings: Record<string, unknown>;
+};
+
+type TransitionSettingsMessage =
+  | TransitionDetails
+  | { type: "transitionSettings"; transition?: string; error: string };
+
 function sameJson(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -103,7 +116,7 @@ const KIND_FIELDS: Record<string, Array<keyof ActionParams>> = {
   volume: ["inputName", "stepDb"],
   raw: ["requestType", "requestData"],
   rawbatch: ["batchRequests", "haltOnFailure"],
-  transition: ["transitionName", "transitionDurationMs", "transitionSettings", "overlay"],
+  transition: ["transitionName", "transitionDurationMs", "overlay"],
   studiotransition: ["transitionName", "transitionDurationMs"],
   projector: ["projectorType", "sourceName", "monitorIndex", "projectorGeometry"],
   output: ["outputName"],
@@ -462,6 +475,17 @@ function Params({
     });
   };
 
+  const writeTransitionSettings = (id: string, transitionSettings: string) => {
+    setSettings((previous) => {
+      const current = id === "shared"
+        ? previous.shared ?? emptyParams()
+        : previous.params?.[id] ?? previous.shared ?? emptyParams();
+      const next = { ...current, transitionSettings };
+      if (id === "shared") return { ...previous, shared: next };
+      return { ...previous, params: { ...previous.params, [id]: next } };
+    });
+  };
+
   const suggestions = useMemo(() => catalog.map((item) => item.name), [catalog]);
   const partial = catalog.filter((item) => item.missingOn.length > 0);
 
@@ -510,6 +534,16 @@ function Params({
           onChange={(params) => write(editor.id, params)}
         />
       ))}
+      {kind === "transition" &&
+        editors.map((editor) => (
+          <TransitionSettingsEditor
+            key={`transition-settings-${editor.id}`}
+            transitionName={editor.params.transitionName ?? ""}
+            instanceId={editor.id}
+            settings={editor.params.transitionSettings ?? "{}"}
+            onChange={(transitionSettings) => writeTransitionSettings(editor.id, transitionSettings)}
+          />
+        ))}
       {partial.length > 0 && (
         <p className="caution">Some names exist on only part of the selection: {partial.map((item) => item.name).join(", ")}</p>
       )}
@@ -631,7 +665,7 @@ function Field({
     field === "imageHeight" ||
     field === "imageCompressionQuality";
   const numeric = integer || field === "stepDb" || field === "dialStep";
-  const wide = field === "requestData" || field === "batchRequests" || field === "transitionSettings";
+  const wide = field === "requestData" || field === "batchRequests";
   const catalogField =
     field === "sceneName" ||
     field === "sourceName" ||
@@ -685,6 +719,347 @@ function Field({
       )}
     </div>
   );
+}
+
+const TRANSITION_SETTING_LABELS: Record<string, string> = {
+  path: "Stinger file",
+  transition_point: "Transition point",
+  tp_type: "Transition point type",
+  audio_monitoring: "Audio monitoring",
+  audio_fade_style: "Audio fade style",
+  hw_decode: "Hardware decode",
+  preload: "Preload video",
+  track_matte_enabled: "Track matte",
+  track_matte_layout: "Track matte layout",
+  track_matte_path: "Track matte file",
+  invert_matte: "Invert matte",
+  enable_monitoring: "Monitor stinger audio",
+  stingerPath: "Stinger file",
+  stingerPointA: "Transition point A",
+  stingerPointB: "Transition point B",
+  stingerPointType: "Transition point type",
+  stingerAudioTrack: "Audio track",
+  stingerAudioMonitor: "Audio monitoring",
+  stingerMuted: "Mute audio",
+  stingerLoops: "Loop"
+};
+
+const TRANSITION_SETTING_CHOICES: Record<string, Array<{ value: number; label: string }>> = {
+  tp_type: [
+    { value: 0, label: "Time (ms)" },
+    { value: 1, label: "Frames" }
+  ],
+  audio_monitoring: [
+    { value: 0, label: "None" },
+    { value: 1, label: "Monitor only" },
+    { value: 2, label: "Monitor and output" }
+  ],
+  audio_fade_style: [
+    { value: 0, label: "Fade out / fade in" },
+    { value: 1, label: "Crossfade" }
+  ],
+  track_matte_layout: [
+    { value: 0, label: "Horizontal" },
+    { value: 1, label: "Vertical" },
+    { value: 2, label: "Separate file" },
+    { value: 3, label: "Mask" }
+  ]
+};
+
+function humanizeTransitionSetting(key: string) {
+  const known = TRANSITION_SETTING_LABELS[key];
+  if (known) return known;
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function isSettingObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseTransitionSettings(text: string): Record<string, unknown> | null {
+  if (!text.trim()) return {};
+  try {
+    const value: unknown = JSON.parse(text);
+    return isSettingObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isEmptyTransitionSettings(text: string) {
+  const value = parseTransitionSettings(text);
+  return value === null || Object.keys(value).length === 0;
+}
+
+function emptySetting(value: unknown): unknown {
+  if (typeof value === "boolean") return false;
+  if (typeof value === "number") return 0;
+  if (Array.isArray(value)) return [];
+  if (isSettingObject(value)) return {};
+  return "";
+}
+
+function isSettingColor(value: string) {
+  return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+function TransitionSettingsEditor({
+  transitionName,
+  instanceId,
+  settings,
+  onChange
+}: {
+  transitionName: string;
+  instanceId: string;
+  settings: string;
+  onChange: (settings: string) => void;
+}) {
+  const send = useSendToPlugin();
+  const [details, setDetails] = useState<TransitionDetails | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const requestedRef = useRef(transitionName);
+  const initializedRef = useRef(false);
+  const reloadPendingRef = useRef(false);
+  const forceApplyRef = useRef(false);
+  const previousTransitionRef = useRef(transitionName);
+
+  useEffect(() => {
+    const transitionChanged = previousTransitionRef.current !== transitionName;
+    previousTransitionRef.current = transitionName;
+    requestedRef.current = transitionName;
+    initializedRef.current = false;
+    reloadPendingRef.current = false;
+    forceApplyRef.current = transitionChanged;
+    setDetails(null);
+    setError(null);
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      send({ type: "transitionSettings", transition: transitionName, instance: instanceId });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [send, transitionName, instanceId]);
+
+  usePluginMessage((payload: TransitionSettingsMessage) => {
+    if (payload.type !== "transitionSettings") return;
+    const requested = requestedRef.current;
+    if (payload.transition && requested && payload.transition !== requested) return;
+    setLoading(false);
+    if ("error" in payload) {
+      reloadPendingRef.current = false;
+      forceApplyRef.current = false;
+      setDetails(null);
+      setError(payload.error);
+      return;
+    }
+    if (reloadPendingRef.current) {
+      reloadPendingRef.current = false;
+      onChange(JSON.stringify(payload.settings));
+    }
+    setDetails(payload);
+    setError(null);
+  });
+
+  useEffect(() => {
+    if (!details || initializedRef.current) return;
+    initializedRef.current = true;
+    if (forceApplyRef.current || isEmptyTransitionSettings(settings)) {
+      forceApplyRef.current = false;
+      onChange(JSON.stringify(details.settings));
+    }
+  }, [details, settings, onChange]);
+
+  const parsed = parseTransitionSettings(settings);
+
+  const reload = () => {
+    reloadPendingRef.current = true;
+    forceApplyRef.current = false;
+    setError(null);
+    setLoading(true);
+    send({ type: "transitionSettings", transition: transitionName, instance: instanceId });
+  };
+
+  return (
+    <>
+      <div className="sdpi-heading">Transition settings</div>
+      <p className="transition-note">
+        {details
+          ? `${details.transition} · ${details.kind}${details.fixed ? " · fixed duration" : ""}${details.configurable ? "" : " · not configurable"}`
+          : transitionName || "Current transition"}
+      </p>
+      {loading && <p className="transition-note">Loading OBS values…</p>}
+      {error && <p className="caution">{error}</p>}
+      {parsed === null && !loading && (
+        <p className="caution">Saved settings are not a JSON object. Reload from OBS to replace them.</p>
+      )}
+      {parsed && (
+        <TransitionSettingsFields value={parsed} onChange={(next) => onChange(JSON.stringify(next))} />
+      )}
+      <div className="sdpi-item">
+        <div className="sdpi-item-label">OBS values</div>
+        <button type="button" className="sdpi-item-value" onClick={reload}>
+          Reload from OBS
+        </button>
+      </div>
+    </>
+  );
+}
+
+function TransitionSettingsFields({
+  value,
+  onChange
+}: {
+  value: Record<string, unknown>;
+  onChange: (value: Record<string, unknown>) => void;
+}) {
+  const entries = Object.entries(value);
+  if (entries.length === 0) {
+    return <p className="transition-note">This transition has no configurable values.</p>;
+  }
+  return (
+    <>
+      {entries.map(([key, child]) => (
+        <TransitionSettingField
+          key={key}
+          name={key}
+          value={child}
+          onChange={(next) => onChange({ ...value, [key]: next })}
+        />
+      ))}
+    </>
+  );
+}
+
+function TransitionSettingField({
+  name,
+  value,
+  onChange
+}: {
+  name: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+}) {
+  const id = useId();
+
+  if (isSettingObject(value)) {
+    return (
+      <div className="transition-settings-object">
+        <div className="transition-settings-label">{humanizeTransitionSetting(name)}</div>
+        {Object.entries(value).map(([key, child]) => (
+          <TransitionSettingField
+            key={key}
+            name={key}
+            value={child}
+            onChange={(next) => onChange({ ...value, [key]: next })}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (Array.isArray(value)) {
+    return (
+      <div className="transition-settings-array">
+        <div className="transition-settings-label">{humanizeTransitionSetting(name)}</div>
+        {value.map((child, index) => (
+          <div className="transition-settings-array-row" key={index}>
+            <TransitionSettingField
+              name={`${humanizeTransitionSetting(name)} ${index + 1}`}
+              value={child}
+              onChange={(next) => onChange(value.map((item, itemIndex) => (itemIndex === index ? next : item)))}
+            />
+            <button
+              type="button"
+              className="transition-settings-remove"
+              onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="transition-settings-add"
+          onClick={() => onChange([...value, emptySetting(value[0])])}
+        >
+          Add
+        </button>
+      </div>
+    );
+  }
+
+  if (typeof value === "boolean") {
+    return (
+      <div type="checkbox" className="sdpi-item">
+        <div className="sdpi-item-label">{humanizeTransitionSetting(name)}</div>
+        <input
+          id={id}
+          className="sdpi-item-value"
+          type="checkbox"
+          checked={value}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <label htmlFor={id}>
+          <span></span>
+          {humanizeTransitionSetting(name)}
+        </label>
+      </div>
+    );
+  }
+
+  const choices = typeof value === "number" ? TRANSITION_SETTING_CHOICES[name] : undefined;
+  if (choices) {
+    return (
+      <div type="select" className="sdpi-item">
+        <div className="sdpi-item-label">{humanizeTransitionSetting(name)}</div>
+        <select
+          className="sdpi-item-value select"
+          value={String(value)}
+          onChange={(event) => onChange(Number(event.target.value))}
+        >
+          {choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
+  if (typeof value === "number") {
+    return (
+      <div className="sdpi-item">
+        <div className="sdpi-item-label">{humanizeTransitionSetting(name)}</div>
+        <input
+          className="sdpi-item-value"
+          type="number"
+          step="any"
+          value={value}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+      </div>
+    );
+  }
+
+  if (typeof value === "string") {
+    return (
+      <div className="sdpi-item">
+        <div className="sdpi-item-label">{humanizeTransitionSetting(name)}</div>
+        <input
+          className="sdpi-item-value"
+          type={isSettingColor(value) ? "color" : "text"}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function targetMode(value: TargetSelector) {
@@ -758,7 +1133,6 @@ function label(field: keyof ActionParams, kind = "") {
     haltOnFailure: "Halt",
     transitionName: "Transition",
     transitionDurationMs: "Duration (ms)",
-    transitionSettings: "Settings (JSON)",
     overlay: "Overlay",
     projectorType: "Type",
     monitorIndex: "Monitor",

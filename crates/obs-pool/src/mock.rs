@@ -28,6 +28,7 @@ struct MockScenes {
     fail_program: bool,
     transition: String,
     transition_duration: i64,
+    transition_settings: Value,
 }
 
 impl Default for MockScenes {
@@ -38,6 +39,7 @@ impl Default for MockScenes {
             fail_program: false,
             transition: "Fade".into(),
             transition_duration: 300,
+            transition_settings: json!({}),
         }
     }
 }
@@ -320,7 +322,7 @@ async fn response_data(
                     "transitionFixed": false,
                     "transitionDuration": scenes.transition_duration,
                     "transitionConfigurable": true,
-                    "transitionSettings": {}
+                    "transitionSettings": scenes.transition_settings.clone()
                 }),
             )
         }
@@ -339,6 +341,12 @@ async fn response_data(
                 .and_then(Value::as_i64)
             {
                 scenes.lock().await.transition_duration = duration;
+            }
+            (true, json!({}))
+        }
+        "SetCurrentSceneTransitionSettings" => {
+            if let Some(settings) = request_data.and_then(|data| data.get("transitionSettings")) {
+                scenes.lock().await.transition_settings = settings.clone();
             }
             (true, json!({}))
         }

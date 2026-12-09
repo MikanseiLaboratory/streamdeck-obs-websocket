@@ -1,11 +1,12 @@
 use obs_websocket::{Client, Event};
 use obs_websocket_core::requests::{
-    CreateRecordChapter, GetInputAudioBalance, GetInputAudioMonitorType, GetInputAudioSyncOffset,
-    GetInputList, GetInputMute, GetInputVolume, GetMediaInputStatus, GetOutputStatus,
-    GetSceneItemEnabled, GetSceneItemList, GetSceneList, GetSourceFilter, GetSourceFilterList,
-    OffsetMediaInputCursor, OpenSourceProjector, OpenVideoMixProjector, PressInputPropertiesButton,
-    SaveSourceScreenshot, SetCurrentPreviewScene, SetCurrentProfile, SetCurrentProgramScene,
-    SetCurrentSceneCollection, SetCurrentSceneTransition, SetCurrentSceneTransitionDuration,
+    CreateRecordChapter, GetCurrentSceneTransitionResponse, GetInputAudioBalance,
+    GetInputAudioMonitorType, GetInputAudioSyncOffset, GetInputList, GetInputMute, GetInputVolume,
+    GetMediaInputStatus, GetOutputStatus, GetSceneItemEnabled, GetSceneItemList, GetSceneList,
+    GetSourceFilter, GetSourceFilterList, OffsetMediaInputCursor, OpenSourceProjector,
+    OpenVideoMixProjector, PressInputPropertiesButton, SaveSourceScreenshot,
+    SetCurrentPreviewScene, SetCurrentProfile, SetCurrentProgramScene, SetCurrentSceneCollection,
+    SetCurrentSceneTransition, SetCurrentSceneTransitionDuration,
     SetCurrentSceneTransitionSettings, SetInputAudioBalance, SetInputAudioMonitorType,
     SetInputAudioSyncOffset, SetInputMute, SetInputVolume, SetSceneItemEnabled,
     SetSourceFilterEnabled, SetStudioModeEnabled, StopOutput, ToggleInputMute, ToggleOutput,
@@ -40,6 +41,15 @@ pub struct RotateOutcome {
 pub struct LiveLabel {
     pub text: String,
     pub indicator: Option<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TransitionDetails {
+    pub transition_name: String,
+    pub transition_kind: String,
+    pub transition_fixed: bool,
+    pub transition_configurable: bool,
+    pub transition_settings: Value,
 }
 
 pub async fn execute(
@@ -698,6 +708,48 @@ async fn ensure_transition(client: &Client, params: &ActionParams) -> ObsResult<
             .map_err(text)?;
     }
     Ok(())
+}
+
+/// Read the settings of a transition, including a named transition that is
+/// not current.
+///
+/// OBS only exposes settings for the current transition, so a named target is
+/// selected temporarily and the previous transition is restored afterwards.
+pub async fn transition_details(client: &Client, requested: &str) -> ObsResult<TransitionDetails> {
+    let current = client
+        .transitions()
+        .get_current_scene_transition()
+        .await
+        .map_err(text)?;
+    let requested = requested.trim();
+    if requested.is_empty() || requested == current.transition_name {
+        return Ok(current.into());
+    }
+    client
+        .transitions()
+        .set_current_scene_transition(&SetCurrentSceneTransition::new(requested))
+        .await
+        .map_err(text)?;
+    let target = client.transitions().get_current_scene_transition().await;
+    let restore = client
+        .transitions()
+        .set_current_scene_transition(&SetCurrentSceneTransition::new(&current.transition_name))
+        .await;
+    let target = target.map_err(text)?;
+    restore.map_err(text)?;
+    Ok(target.into())
+}
+
+impl From<GetCurrentSceneTransitionResponse> for TransitionDetails {
+    fn from(value: GetCurrentSceneTransitionResponse) -> Self {
+        Self {
+            transition_name: value.transition_name,
+            transition_kind: value.transition_kind,
+            transition_fixed: value.transition_fixed,
+            transition_configurable: value.transition_configurable,
+            transition_settings: value.transition_settings,
+        }
+    }
 }
 
 async fn scene(
@@ -1648,6 +1700,23 @@ mod tests {
         })
     }
 
+    fn request_data_all<'a>(
+        requests: &'a [serde_json::Value],
+        request_type: &str,
+    ) -> Vec<&'a serde_json::Value> {
+        requests
+            .iter()
+            .filter_map(|request| {
+                (request
+                    .pointer("/d/requestType")
+                    .and_then(|value| value.as_str())
+                    == Some(request_type))
+                .then(|| request.pointer("/d/requestData"))
+                .flatten()
+            })
+            .collect()
+    }
+
     async fn connect_one() -> (MockObs, ObsPool, String) {
         let server = MockObs::spawn(None).await;
         let pool = ObsPool::new(PoolOptions::for_tests());
@@ -1921,6 +1990,20 @@ mod tests {
             request_data(&requests, "SetCurrentSceneTransition").unwrap()["transitionName"],
             "Wipe"
         );
+    }
+
+    #[tokio::test]
+    async fn transition_details_switch_and_restore_the_current_transition() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let details = transition_details(&client, "Wipe").await.unwrap();
+        assert_eq!(details.transition_name, "Wipe");
+        assert_eq!(details.transition_kind, "fade_transition");
+        let requests = server.requests().await;
+        let switches = request_data_all(&requests, "SetCurrentSceneTransition");
+        assert_eq!(switches.len(), 2);
+        assert_eq!(switches[0]["transitionName"], "Wipe");
+        assert_eq!(switches[1]["transitionName"], "Fade");
     }
 
     #[test]

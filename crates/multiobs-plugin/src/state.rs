@@ -48,6 +48,7 @@ struct Runtime {
     inspectors: Mutex<HashMap<String, OpenInspector>>,
     catalog_dirty: Mutex<HashSet<String>>,
     catalog_notify: Notify,
+    transition_query: Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -77,6 +78,7 @@ impl AppState {
                 inspectors: Mutex::new(HashMap::new()),
                 catalog_dirty: Mutex::new(HashSet::new()),
                 catalog_notify: Notify::new(),
+                transition_query: Mutex::new(()),
             }),
         };
         state.spawn_workers();
@@ -308,6 +310,15 @@ impl AppState {
                 self.remember_inspector(context, Some(resource.to_string()))
                     .await;
                 self.push_catalog(context, resource, true).await;
+            }
+            "transitionSettings" => {
+                let transition = payload
+                    .get("transition")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let instance = payload.get("instance").and_then(Value::as_str);
+                self.push_transition_settings(context, transition, instance)
+                    .await;
             }
             _ => {}
         }
@@ -854,6 +865,80 @@ impl AppState {
         }
     }
 
+    async fn push_transition_settings(
+        &self,
+        context: &str,
+        transition: &str,
+        instance: Option<&str>,
+    ) {
+        let Some(snapshot) = self.key_snapshot(context).await else {
+            return;
+        };
+        let targets = self.targets_for(&snapshot.settings).await;
+        let id = instance
+            .filter(|id| targets.iter().any(|target| target == id))
+            .map(str::to_string)
+            .or_else(|| targets.first().cloned());
+        let Some(sender) = self.runtime.sender.lock().await.clone() else {
+            return;
+        };
+        let Some(id) = id else {
+            let _ = sender.send_to_property_inspector(
+                context,
+                &json!({
+                    "type": "transitionSettings",
+                    "transition": transition,
+                    "error": "No OBS instance is selected.",
+                }),
+            );
+            return;
+        };
+        let Ok(client) = self.pool.client(&id).await else {
+            let _ = sender.send_to_property_inspector(
+                context,
+                &json!({
+                    "type": "transitionSettings",
+                    "transition": transition,
+                    "error": "The selected OBS instance is not connected.",
+                }),
+            );
+            return;
+        };
+        let requested = if transition.trim().is_empty() {
+            snapshot.settings.params_for(&id).transition_name.clone()
+        } else {
+            transition.trim().to_string()
+        };
+        // OBS exposes settings only for the current transition, so serialize
+        // the temporary switch/restore used to read a named transition.
+        let _guard = self.runtime.transition_query.lock().await;
+        match ops::transition_details(&client, &requested).await {
+            Ok(details) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": details.transition_name,
+                        "kind": details.transition_kind,
+                        "fixed": details.transition_fixed,
+                        "configurable": details.transition_configurable,
+                        "settings": details.transition_settings,
+                    }),
+                );
+            }
+            Err(error) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": requested,
+                        "error": error,
+                    }),
+                );
+            }
+        }
+    }
+
     async fn targets_for(&self, settings: &ActionSettings) -> Vec<String> {
         resolve_targets(
             &(&settings.common.target).into(),
@@ -1189,6 +1274,21 @@ mod tests {
         }
     }
 
+    async fn next_transition_settings(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) -> Value {
+        loop {
+            let message = next_message(rx).await;
+            if message.get("event").and_then(Value::as_str) != Some("sendToPropertyInspector") {
+                continue;
+            }
+            let payload = message.get("payload").cloned().unwrap_or(Value::Null);
+            if payload.get("type").and_then(Value::as_str) == Some("transitionSettings") {
+                return payload;
+            }
+        }
+    }
+
     fn scene_event(name: &str) -> Value {
         json!({ "sceneName": name, "sceneUuid": SCENE_UUID })
     }
@@ -1405,5 +1505,49 @@ mod tests {
         state.push_catalog("scene", "scenes", false).await;
         let changed = next_catalog(&mut rx).await;
         assert_eq!(changed["items"][0]["name"], "Wide");
+    }
+
+    #[tokio::test]
+    async fn transition_settings_message_returns_obs_values() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "transition",
+                ActionKind::Transition,
+                ActionSettings {
+                    shared: ActionParams {
+                        transition_name: "Wipe".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+        wait_segment(&state, "transition", "a", SegmentState::Inactive).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "transition",
+                json!({
+                    "type": "transitionSettings",
+                    "transition": "Wipe",
+                    "instance": "a",
+                }),
+            )
+            .await;
+        let payload = next_transition_settings(&mut rx).await;
+        assert_eq!(payload["transition"], "Wipe");
+        assert_eq!(payload["kind"], "fade_transition");
+        assert_eq!(payload["configurable"], true);
+        assert_eq!(payload["fixed"], false);
+        assert_eq!(payload["settings"], json!({}));
     }
 }
