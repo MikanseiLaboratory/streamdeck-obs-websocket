@@ -4,7 +4,7 @@
 
 - Rust 1.85 (edition 2021)
 - `streamdeck-plugin` 0.1.0 (`macros`, `typegen`)
-- `obs-websocket` 0.1.0（git rev `8fe8125ffa23e67c76741c3bfdb74b52a3a7e907`、`default-features = false`）
+- `obs-websocket` 0.1.0（git rev `f9ce86496bb0ff5ea76e90f3c167a420b305e58b`、vendored protocol 5.7.6、`default-features = false`）
 - `obs-websocket-core` 0.1.0（同じ rev）
 - `tokio` 1
 - `tokio-tungstenite` 0.26（テスト用モック専用）
