@@ -122,7 +122,9 @@ impl ActionKind {
             Self::Collection => Some("collections"),
             Self::Profile => Some("profiles"),
             Self::Hotkey => Some("hotkeys"),
-            Self::Transition => Some("transitions"),
+            Self::StudioTransition | Self::Transition | Self::Tbar | Self::TransitionDuration => {
+                Some("transitions")
+            }
             Self::Output => Some("outputs"),
             _ => None,
         }

@@ -215,7 +215,15 @@ pub struct ActionParams {
     #[serde(default)]
     pub file_path: String,
     #[serde(default)]
+    pub image_width: i32,
+    #[serde(default)]
+    pub image_height: i32,
+    #[serde(default = "default_image_quality")]
+    pub image_compression_quality: i32,
+    #[serde(default)]
     pub hotkey_name: String,
+    #[serde(default)]
+    pub hotkey_context: String,
     #[serde(default)]
     pub key_id: String,
     #[serde(default)]
@@ -246,10 +254,16 @@ pub struct ActionParams {
     pub transition_name: String,
     #[serde(default)]
     pub transition_duration_ms: u32,
+    #[serde(default = "default_object")]
+    pub transition_settings: String,
+    #[serde(default)]
+    pub overlay: bool,
     #[serde(default = "default_projector")]
     pub projector_type: String,
     #[serde(default = "default_monitor_index")]
     pub monitor_index: i32,
+    #[serde(default)]
+    pub projector_geometry: String,
     #[serde(default)]
     pub output_name: String,
     #[serde(default = "default_monitor")]
@@ -276,6 +290,10 @@ fn default_step() -> f32 {
 
 fn default_object() -> String {
     "{}".into()
+}
+
+fn default_image_quality() -> i32 {
+    -1
 }
 
 fn default_array() -> String {
@@ -305,7 +323,11 @@ impl Default for ActionParams {
             profile_name: String::new(),
             format: default_png(),
             file_path: String::new(),
+            image_width: 0,
+            image_height: 0,
+            image_compression_quality: default_image_quality(),
             hotkey_name: String::new(),
+            hotkey_context: String::new(),
             key_id: String::new(),
             shift: false,
             control: false,
@@ -321,8 +343,11 @@ impl Default for ActionParams {
             halt_on_failure: false,
             transition_name: String::new(),
             transition_duration_ms: 0,
+            transition_settings: default_object(),
+            overlay: false,
             projector_type: default_projector(),
             monitor_index: default_monitor_index(),
+            projector_geometry: String::new(),
             output_name: String::new(),
             monitor_type: default_monitor(),
             dial_step: 0.0,

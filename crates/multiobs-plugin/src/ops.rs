@@ -6,10 +6,10 @@ use obs_websocket_core::requests::{
     OffsetMediaInputCursor, OpenSourceProjector, OpenVideoMixProjector, PressInputPropertiesButton,
     SaveSourceScreenshot, SetCurrentPreviewScene, SetCurrentProfile, SetCurrentProgramScene,
     SetCurrentSceneCollection, SetCurrentSceneTransition, SetCurrentSceneTransitionDuration,
-    SetInputAudioBalance, SetInputAudioMonitorType, SetInputAudioSyncOffset, SetInputMute,
-    SetInputVolume, SetSceneItemEnabled, SetSourceFilterEnabled, SetStudioModeEnabled, StopOutput,
-    ToggleInputMute, ToggleOutput, TriggerHotkeyByKeySequence, TriggerHotkeyByName,
-    TriggerMediaInputAction,
+    SetCurrentSceneTransitionSettings, SetInputAudioBalance, SetInputAudioMonitorType,
+    SetInputAudioSyncOffset, SetInputMute, SetInputVolume, SetSceneItemEnabled,
+    SetSourceFilterEnabled, SetStudioModeEnabled, StopOutput, ToggleInputMute, ToggleOutput,
+    TriggerHotkeyByKeySequence, TriggerHotkeyByName, TriggerMediaInputAction,
 };
 use obs_websocket_core::types::KeyModifiers;
 use obs_websocket_core::ObsMediaInputAction;
@@ -62,14 +62,7 @@ pub async fn execute(
         }
         ActionKind::VirtualCam => virtual_cam(client, press).await,
         ActionKind::StudioMode => studio(client, press).await,
-        ActionKind::StudioTransition => {
-            client
-                .transitions()
-                .trigger_studio_mode_transition()
-                .await
-                .map_err(text)?;
-            Ok(SegmentState::Neutral)
-        }
+        ActionKind::StudioTransition => studio_transition(client, params).await,
         ActionKind::Scene => scene(client, params, scene_output, press).await,
         ActionKind::Source => source(client, params, press).await,
         ActionKind::Mute => mute(client, params, press).await,
@@ -528,6 +521,7 @@ pub async fn dial_press(
             Ok(Some(volume_title(client, params).await?))
         }
         ActionKind::Tbar | ActionKind::TransitionDuration => {
+            ensure_transition(client, params).await?;
             client
                 .transitions()
                 .trigger_studio_mode_transition()
@@ -640,6 +634,70 @@ async fn studio(client: &Client, press: PressKind) -> ObsResult<SegmentState> {
         .await
         .map_err(text)?;
     Ok(flag(next))
+}
+
+async fn studio_transition(client: &Client, params: &ActionParams) -> ObsResult<SegmentState> {
+    apply_transition(client, params).await?;
+    client
+        .transitions()
+        .trigger_studio_mode_transition()
+        .await
+        .map_err(text)?;
+    Ok(SegmentState::Neutral)
+}
+
+/// Select the transition (and optionally override its duration/settings)
+/// before a studio-mode transition request.
+async fn apply_transition(client: &Client, params: &ActionParams) -> ObsResult<()> {
+    if let Some(name) = blank(&params.transition_name) {
+        client
+            .transitions()
+            .set_current_scene_transition(&SetCurrentSceneTransition::new(name))
+            .await
+            .map_err(text)?;
+    }
+    if params.transition_duration_ms > 0 {
+        client
+            .transitions()
+            .set_current_scene_transition_duration(&SetCurrentSceneTransitionDuration::new(
+                i64::from(params.transition_duration_ms),
+            ))
+            .await
+            .map_err(text)?;
+    }
+    if let Some(settings) = transition_settings_value(params)? {
+        client
+            .transitions()
+            .set_current_scene_transition_settings(
+                &SetCurrentSceneTransitionSettings::new(settings).overlay(params.overlay),
+            )
+            .await
+            .map_err(text)?;
+    }
+    Ok(())
+}
+
+/// Make the transition selected on the key the current one.
+///
+/// OBS only exposes T-Bar and duration requests for the current transition,
+/// so a configured target has to be selected before those requests run.
+async fn ensure_transition(client: &Client, params: &ActionParams) -> ObsResult<()> {
+    let Some(name) = blank(&params.transition_name) else {
+        return Ok(());
+    };
+    let current = client
+        .transitions()
+        .get_current_scene_transition()
+        .await
+        .map_err(text)?;
+    if current.transition_name != name {
+        client
+            .transitions()
+            .set_current_scene_transition(&SetCurrentSceneTransition::new(name))
+            .await
+            .map_err(text)?;
+    }
+    Ok(())
 }
 
 async fn scene(
@@ -823,13 +881,20 @@ async fn screenshot(client: &Client, params: &ActionParams) -> ObsResult<Segment
     if params.file_path.trim().is_empty() {
         return Err("screenshot file path is empty".into());
     }
+    let mut request = SaveSourceScreenshot::new(&params.format, &params.file_path)
+        .source_name(&params.source_name);
+    if params.image_width > 0 {
+        request = request.image_width(i64::from(params.image_width));
+    }
+    if params.image_height > 0 {
+        request = request.image_height(i64::from(params.image_height));
+    }
+    if params.image_compression_quality >= 0 {
+        request = request.image_compression_quality(i64::from(params.image_compression_quality));
+    }
     client
         .sources()
-        .save_source_screenshot(
-            &SaveSourceScreenshot::new(&params.format, &params.file_path)
-                .source_name(&params.source_name)
-                .image_compression_quality(-1),
-        )
+        .save_source_screenshot(&request)
         .await
         .map_err(text)?;
     Ok(SegmentState::Neutral)
@@ -837,9 +902,13 @@ async fn screenshot(client: &Client, params: &ActionParams) -> ObsResult<Segment
 
 async fn hotkey(client: &Client, params: &ActionParams) -> ObsResult<SegmentState> {
     if !params.hotkey_name.trim().is_empty() {
+        let mut request = TriggerHotkeyByName::new(&params.hotkey_name);
+        if let Some(context) = blank(&params.hotkey_context) {
+            request = request.context_name(context);
+        }
         client
             .general()
-            .trigger_hotkey_by_name(&TriggerHotkeyByName::new(&params.hotkey_name))
+            .trigger_hotkey_by_name(&request)
             .await
             .map_err(text)?;
     } else if !params.key_id.trim().is_empty() {
@@ -1044,20 +1113,7 @@ async fn set_transition(client: &Client, params: &ActionParams) -> ObsResult<Seg
     if params.transition_name.trim().is_empty() {
         return Err("transition name is empty".into());
     }
-    client
-        .transitions()
-        .set_current_scene_transition(&SetCurrentSceneTransition::new(&params.transition_name))
-        .await
-        .map_err(text)?;
-    if params.transition_duration_ms > 0 {
-        client
-            .transitions()
-            .set_current_scene_transition_duration(&SetCurrentSceneTransitionDuration::new(
-                i64::from(params.transition_duration_ms),
-            ))
-            .await
-            .map_err(text)?;
-    }
+    apply_transition(client, params).await?;
     Ok(SegmentState::Active)
 }
 
@@ -1069,6 +1125,9 @@ async fn open_projector(client: &Client, params: &ActionParams) -> ObsResult<Seg
         let mut request = OpenSourceProjector::new().source_name(&params.source_name);
         if params.monitor_index >= 0 {
             request = request.monitor_index(i64::from(params.monitor_index));
+        }
+        if let Some(geometry) = blank(&params.projector_geometry) {
+            request = request.projector_geometry(geometry);
         }
         client
             .ui()
@@ -1084,6 +1143,9 @@ async fn open_projector(client: &Client, params: &ActionParams) -> ObsResult<Seg
         let mut request = OpenVideoMixProjector::new(mix);
         if params.monitor_index >= 0 {
             request = request.monitor_index(i64::from(params.monitor_index));
+        }
+        if let Some(geometry) = blank(&params.projector_geometry) {
+            request = request.projector_geometry(geometry);
         }
         client
             .ui()
@@ -1166,6 +1228,7 @@ async fn rotate_tbar(
     if !enabled {
         return Err("studio mode is disabled".into());
     }
+    ensure_transition(client, params).await?;
     let current = match stored {
         Some(position) => position,
         None => match client
@@ -1201,6 +1264,7 @@ async fn rotate_duration(
     params: &ActionParams,
     ticks: i32,
 ) -> ObsResult<RotateOutcome> {
+    ensure_transition(client, params).await?;
     let current = client
         .transitions()
         .get_current_scene_transition()
@@ -1458,6 +1522,22 @@ fn parse_json_object(text: &str) -> ObsResult<Value> {
     }
 }
 
+fn transition_settings_value(params: &ActionParams) -> ObsResult<Option<Value>> {
+    let trimmed = params.transition_settings.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        return Ok(None);
+    }
+    let value = parse_json_object(trimmed)?;
+    if value
+        .as_object()
+        .is_some_and(|settings| settings.is_empty())
+    {
+        Ok(None)
+    } else {
+        Ok(Some(value))
+    }
+}
+
 fn parse_json(text: &str) -> ObsResult<Value> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1677,6 +1757,170 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.title, "50 ms");
         assert_eq!(outcome.indicator, 0);
+    }
+
+    #[tokio::test]
+    async fn studio_transition_applies_the_selected_transition() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            transition_name: "Wipe".into(),
+            transition_duration_ms: 500,
+            transition_settings: r#"{"path":"stinger.webm"}"#.into(),
+            overlay: true,
+            ..ActionParams::default()
+        };
+        execute(
+            &pool,
+            &id,
+            ActionKind::StudioTransition,
+            &client,
+            &params,
+            SceneOutput::Program,
+            PressKind::Single,
+        )
+        .await
+        .unwrap();
+        let requests = server.requests().await;
+        assert!(sent(&requests, "TriggerStudioModeTransition"));
+        assert_eq!(
+            request_data(&requests, "SetCurrentSceneTransition").unwrap()["transitionName"],
+            "Wipe"
+        );
+        assert_eq!(
+            request_data(&requests, "SetCurrentSceneTransitionDuration").unwrap()
+                ["transitionDuration"],
+            500
+        );
+        let settings = request_data(&requests, "SetCurrentSceneTransitionSettings").unwrap();
+        assert_eq!(settings["transitionSettings"]["path"], "stinger.webm");
+        assert_eq!(settings["overlay"], true);
+    }
+
+    #[tokio::test]
+    async fn screenshot_forwards_size_and_quality() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            source_name: "Game".into(),
+            file_path: "/tmp/frame.png".into(),
+            image_width: 640,
+            image_height: 360,
+            image_compression_quality: 80,
+            ..ActionParams::default()
+        };
+        execute(
+            &pool,
+            &id,
+            ActionKind::Screenshot,
+            &client,
+            &params,
+            SceneOutput::Program,
+            PressKind::Single,
+        )
+        .await
+        .unwrap();
+        let requests = server.requests().await;
+        let data = request_data(&requests, "SaveSourceScreenshot").unwrap();
+        assert_eq!(data["imageWidth"], 640);
+        assert_eq!(data["imageHeight"], 360);
+        assert_eq!(data["imageCompressionQuality"], 80);
+    }
+
+    #[tokio::test]
+    async fn hotkey_forwards_its_context_name() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            hotkey_name: "OBSBasic.StartStreaming".into(),
+            hotkey_context: "Global".into(),
+            ..ActionParams::default()
+        };
+        execute(
+            &pool,
+            &id,
+            ActionKind::Hotkey,
+            &client,
+            &params,
+            SceneOutput::Program,
+            PressKind::Single,
+        )
+        .await
+        .unwrap();
+        let requests = server.requests().await;
+        assert_eq!(
+            request_data(&requests, "TriggerHotkeyByName").unwrap()["contextName"],
+            "Global"
+        );
+    }
+
+    #[tokio::test]
+    async fn projector_forwards_geometry() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            projector_type: "program".into(),
+            projector_geometry: "x=0,y=0,width=640,height=360".into(),
+            ..ActionParams::default()
+        };
+        execute(
+            &pool,
+            &id,
+            ActionKind::Projector,
+            &client,
+            &params,
+            SceneOutput::Program,
+            PressKind::Single,
+        )
+        .await
+        .unwrap();
+        let requests = server.requests().await;
+        assert_eq!(
+            request_data(&requests, "OpenVideoMixProjector").unwrap()["projectorGeometry"],
+            "x=0,y=0,width=640,height=360"
+        );
+    }
+
+    #[tokio::test]
+    async fn transition_duration_dial_switches_to_its_target() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            transition_name: "Wipe".into(),
+            ..ActionParams::default()
+        };
+        let outcome = rotate(ActionKind::TransitionDuration, &client, &params, 1, None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.title, "350 ms");
+        let requests = server.requests().await;
+        assert_eq!(
+            request_data(&requests, "SetCurrentSceneTransition").unwrap()["transitionName"],
+            "Wipe"
+        );
+        assert_eq!(
+            request_data(&requests, "SetCurrentSceneTransitionDuration").unwrap()
+                ["transitionDuration"],
+            350
+        );
+    }
+
+    #[tokio::test]
+    async fn tbar_dial_switches_to_its_target() {
+        let (server, pool, id) = connect_one().await;
+        let client = pool.client(&id).await.unwrap();
+        let params = ActionParams {
+            transition_name: "Wipe".into(),
+            ..ActionParams::default()
+        };
+        rotate(ActionKind::Tbar, &client, &params, 1, Some(0.0))
+            .await
+            .unwrap();
+        let requests = server.requests().await;
+        assert_eq!(
+            request_data(&requests, "SetCurrentSceneTransition").unwrap()["transitionName"],
+            "Wipe"
+        );
     }
 
     #[test]

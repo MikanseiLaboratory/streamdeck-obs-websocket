@@ -26,7 +26,11 @@ const emptyParams = (): ActionParams => ({
   profileName: "",
   format: "png",
   filePath: "",
+  imageWidth: 0,
+  imageHeight: 0,
+  imageCompressionQuality: -1,
   hotkeyName: "",
+  hotkeyContext: "",
   keyId: "",
   shift: false,
   control: false,
@@ -42,8 +46,11 @@ const emptyParams = (): ActionParams => ({
   haltOnFailure: false,
   transitionName: "",
   transitionDurationMs: 0,
+  transitionSettings: "{}",
+  overlay: false,
   projectorType: "program",
   monitorIndex: -1,
+  projectorGeometry: "",
   outputName: "",
   monitorType: "monitorAndOutput",
   dialStep: 0
@@ -75,6 +82,10 @@ const globalDefaults: GlobalSettings = {
 
 type CatalogItem = { name: string; presentOn: string[]; missingOn: string[] };
 
+function sameJson(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 const KIND_FIELDS: Record<string, Array<keyof ActionParams>> = {
   scene: ["sceneName"],
   source: ["sceneName", "sourceName"],
@@ -82,8 +93,8 @@ const KIND_FIELDS: Record<string, Array<keyof ActionParams>> = {
   filter: ["sourceName", "filterName"],
   collection: ["collectionName"],
   profile: ["profileName"],
-  screenshot: ["sourceName", "format", "filePath"],
-  hotkey: ["hotkeyName", "keyId", "shift", "control", "alt", "command"],
+  screenshot: ["sourceName", "format", "filePath", "imageWidth", "imageHeight", "imageCompressionQuality"],
+  hotkey: ["hotkeyName", "hotkeyContext", "keyId", "shift", "control", "alt", "command"],
   refreshbrowser: ["inputName"],
   refreshcapture: ["inputName"],
   chapter: ["chapterName"],
@@ -92,12 +103,13 @@ const KIND_FIELDS: Record<string, Array<keyof ActionParams>> = {
   volume: ["inputName", "stepDb"],
   raw: ["requestType", "requestData"],
   rawbatch: ["batchRequests", "haltOnFailure"],
-  transition: ["transitionName", "transitionDurationMs"],
-  projector: ["projectorType", "sourceName", "monitorIndex"],
+  transition: ["transitionName", "transitionDurationMs", "transitionSettings", "overlay"],
+  studiotransition: ["transitionName", "transitionDurationMs"],
+  projector: ["projectorType", "sourceName", "monitorIndex", "projectorGeometry"],
   output: ["outputName"],
   monitor: ["inputName", "monitorType"],
-  tbar: ["dialStep"],
-  transitionduration: ["dialStep"],
+  tbar: ["transitionName", "dialStep"],
+  transitionduration: ["transitionName", "dialStep"],
   mediajog: ["inputName", "dialStep"],
   balance: ["inputName", "dialStep"],
   syncoffset: ["inputName", "dialStep"]
@@ -117,8 +129,11 @@ const CATALOG: Record<string, string> = {
   media: "inputs",
   volume: "inputs",
   transition: "transitions",
+  studiotransition: "transitions",
   output: "outputs",
   monitor: "inputs",
+  tbar: "transitions",
+  transitionduration: "transitions",
   mediajog: "inputs",
   balance: "inputs",
   syncoffset: "inputs"
@@ -146,8 +161,14 @@ export function App() {
   usePluginMessage((payload: { type?: string; instances?: LiveInstance[]; items?: CatalogItem[]; payload?: { type?: string; instances?: LiveInstance[]; items?: CatalogItem[] } }) => {
     const body = payload.type ? payload : payload.payload;
     if (!body) return;
-    if (body.type === "status" && body.instances) setStatuses(body.instances);
-    if (body.type === "catalog" && body.items) setCatalog(body.items);
+    const instances = body.instances;
+    const items = body.items;
+    if (body.type === "status" && instances) {
+      setStatuses((previous) => (sameJson(previous, instances) ? previous : instances));
+    }
+    if (body.type === "catalog" && items) {
+      setCatalog((previous) => (sameJson(previous, items) ? previous : items));
+    }
   });
 
   useEffect(() => {
@@ -178,21 +199,32 @@ export function App() {
     }
   }, [statuses, global.settings]);
 
+  const target = action.settings.common?.target ?? { kind: "all" };
+  const targetKey = JSON.stringify(target);
+  const sourceKey = JSON.stringify(
+    action.settings.common?.sharedParams === false
+      ? Object.entries(action.settings.params ?? {}).map(([id, params]) => [id, params?.sourceName ?? ""])
+      : action.settings.shared?.sourceName ?? ""
+  );
+
   useEffect(() => {
+    // The plugin pushes catalogs when OBS changes and when the inspector
+    // appears. Re-querying on a timer replaced whole lists every 1.5 s and
+    // made dropdowns impossible to use, so only ask on focus and when the
+    // parameters that decide the list change.
     const resource = CATALOG[kind];
-    const ping = () => {
+    const refresh = () => {
       send({ type: "ready" });
       if (resource) send({ type: "query", resource });
     };
-    ping();
-    const timer = window.setInterval(ping, 1500);
-    return () => window.clearInterval(timer);
-  }, [send, kind, action.settings.common.target, action.settings.shared.sourceName]);
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [send, kind, targetKey, sourceKey]);
 
   const fields = KIND_FIELDS[kind] ?? [];
   const instances = global.settings.instances ?? [];
   const groups = global.settings.groups ?? [];
-  const target = action.settings.common?.target ?? { kind: "all" };
 
   const openConfig = () => {
     const features = "width=760,height=840";
@@ -592,8 +624,14 @@ function Field({
       </div>
     );
   }
-  const numeric = field === "stepDb" || field === "dialStep" || field === "monitorIndex" || field === "transitionDurationMs";
-  const wide = field === "requestData" || field === "batchRequests";
+  const integer =
+    field === "monitorIndex" ||
+    field === "transitionDurationMs" ||
+    field === "imageWidth" ||
+    field === "imageHeight" ||
+    field === "imageCompressionQuality";
+  const numeric = integer || field === "stepDb" || field === "dialStep";
+  const wide = field === "requestData" || field === "batchRequests" || field === "transitionSettings";
   const catalogField =
     field === "sceneName" ||
     field === "sourceName" ||
@@ -639,9 +677,9 @@ function Field({
         <input
           className="sdpi-item-value"
           type={numeric ? "number" : "text"}
-          list={numeric ? undefined : listId}
+          list={catalogField ? listId : undefined}
           value={String(value)}
-          step={numeric ? "0.5" : undefined}
+          step={numeric ? (integer ? "1" : "0.5") : undefined}
           onChange={(event) => onChange({ ...params, [field]: numeric ? Number(event.target.value) : event.target.value })}
         />
       )}
@@ -703,8 +741,13 @@ function label(field: keyof ActionParams, kind = "") {
     filterName: "Filter",
     collectionName: "Collection",
     profileName: "Profile",
+    format: "Format",
     filePath: "File",
+    imageWidth: "Width (px)",
+    imageHeight: "Height (px)",
+    imageCompressionQuality: "Quality (-1 = default)",
     hotkeyName: "Hotkey",
+    hotkeyContext: "Context",
     keyId: "Key",
     chapterName: "Chapter",
     mediaAction: "Action",
@@ -715,8 +758,11 @@ function label(field: keyof ActionParams, kind = "") {
     haltOnFailure: "Halt",
     transitionName: "Transition",
     transitionDurationMs: "Duration (ms)",
+    transitionSettings: "Settings (JSON)",
+    overlay: "Overlay",
     projectorType: "Type",
     monitorIndex: "Monitor",
+    projectorGeometry: "Geometry",
     outputName: "Output",
     monitorType: "Monitor"
   };

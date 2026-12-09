@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ struct LiveKey {
 
 struct OpenInspector {
     resource: Option<String>,
+    last_catalog: HashMap<String, String>,
+    last_status: Option<String>,
 }
 
 struct Runtime {
@@ -168,6 +170,10 @@ impl AppState {
 
     pub async fn inspector_appeared(&self, context: &str) {
         self.remember_inspector(context, None).await;
+        if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+            inspector.last_catalog.clear();
+            inspector.last_status = None;
+        }
     }
 
     pub async fn inspector_disappeared(&self, context: &str) {
@@ -284,9 +290,9 @@ impl AppState {
         match message_type {
             "ready" => {
                 self.remember_inspector(context, None).await;
-                self.push_status(context).await;
+                self.push_status(context, true).await;
                 if let Some(resource) = self.inspector_resource(context).await {
-                    self.push_catalog(context, &resource).await;
+                    self.push_catalog(context, &resource, true).await;
                 }
             }
             "reconnect" => {
@@ -301,7 +307,7 @@ impl AppState {
                     .unwrap_or("");
                 self.remember_inspector(context, Some(resource.to_string()))
                     .await;
-                self.push_catalog(context, resource).await;
+                self.push_catalog(context, resource, true).await;
             }
             _ => {}
         }
@@ -701,7 +707,7 @@ impl AppState {
             .cloned()
             .collect();
         for context in contexts {
-            self.push_status(&context).await;
+            self.push_status(&context, false).await;
         }
     }
 
@@ -719,7 +725,14 @@ impl AppState {
                 inspector.resource = resource;
             }
         } else {
-            inspectors.insert(context.to_string(), OpenInspector { resource });
+            inspectors.insert(
+                context.to_string(),
+                OpenInspector {
+                    resource,
+                    last_catalog: HashMap::new(),
+                    last_status: None,
+                },
+            );
         }
     }
 
@@ -757,23 +770,38 @@ impl AppState {
         self.runtime.catalog_notify.notify_waiters();
     }
 
-    async fn push_status(&self, context: &str) {
+    async fn push_status(&self, context: &str, force: bool) {
+        let instances = self.pool.statuses().await;
+        let payload = json!({"type": "status", "instances": instances});
+        let signature = payload.to_string();
+        if !force
+            && self
+                .runtime
+                .inspectors
+                .lock()
+                .await
+                .get(context)
+                .and_then(|inspector| inspector.last_status.as_deref())
+                == Some(signature.as_str())
+        {
+            return;
+        }
         let Some(sender) = self.runtime.sender.lock().await.clone() else {
             return;
         };
-        let instances = self.pool.statuses().await;
-        let _ = sender.send_to_property_inspector(
-            context,
-            &json!({"type": "status", "instances": instances}),
-        );
+        if sender.send_to_property_inspector(context, &payload).is_ok() {
+            if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+                inspector.last_status = Some(signature);
+            }
+        }
     }
 
-    async fn push_catalog(&self, context: &str, resource: &str) {
+    async fn push_catalog(&self, context: &str, resource: &str, force: bool) {
         let Some(snapshot) = self.key_snapshot(context).await else {
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
-        let mut present: HashMap<String, Vec<String>> = HashMap::new();
+        let mut present: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for id in &targets {
             let Ok(client) = self.pool.client(id).await else {
                 continue;
@@ -800,13 +828,30 @@ impl AppState {
                 })
             })
             .collect();
+        let payload = json!({"type": "catalog", "resource": resource, "items": items});
+        let signature = payload.to_string();
+        if !force
+            && self
+                .runtime
+                .inspectors
+                .lock()
+                .await
+                .get(context)
+                .and_then(|inspector| inspector.last_catalog.get(resource))
+                == Some(&signature)
+        {
+            return;
+        }
         let Some(sender) = self.runtime.sender.lock().await.clone() else {
             return;
         };
-        let _ = sender.send_to_property_inspector(
-            context,
-            &json!({"type": "catalog", "resource": resource, "items": items}),
-        );
+        if sender.send_to_property_inspector(context, &payload).is_ok() {
+            if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+                inspector
+                    .last_catalog
+                    .insert(resource.to_string(), signature);
+            }
+        }
     }
 
     async fn targets_for(&self, settings: &ActionSettings) -> Vec<String> {
@@ -882,6 +927,9 @@ impl AppState {
             loop {
                 let wait = catalogs.runtime.catalog_notify.notified();
                 tokio::pin!(wait);
+                // Register before checking so a refresh queued between the
+                // check and the await cannot be missed.
+                wait.as_mut().enable();
                 if catalogs.runtime.catalog_dirty.lock().await.is_empty() {
                     wait.await;
                 }
@@ -895,7 +943,7 @@ impl AppState {
                     .collect();
                 for context in contexts {
                     if let Some(resource) = catalogs.inspector_resource(&context).await {
-                        catalogs.push_catalog(&context, &resource).await;
+                        catalogs.push_catalog(&context, &resource, false).await;
                     }
                 }
             }
@@ -1047,6 +1095,7 @@ mod tests {
         ActionParams, ActionSettings, CommonSettings, GlobalSettings, InstanceConfig, SceneOutput,
     };
     use obs_pool::mock::MockObs;
+    use streamdeck_plugin::CommandSender;
 
     const SCENE_UUID: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -1113,6 +1162,31 @@ mod tests {
         })
         .await
         .unwrap_or_else(|_| panic!("{context}/{id} did not become {expected:?}"));
+    }
+
+    async fn next_message(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Value {
+        let text = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("message within timeout")
+            .expect("command channel is open");
+        serde_json::from_str(&text).expect("command is JSON")
+    }
+
+    fn catalog_payload(message: &Value) -> Option<&Value> {
+        if message.get("event").and_then(Value::as_str) != Some("sendToPropertyInspector") {
+            return None;
+        }
+        let payload = message.get("payload")?;
+        (payload.get("type").and_then(Value::as_str) == Some("catalog")).then_some(payload)
+    }
+
+    async fn next_catalog(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Value {
+        loop {
+            let message = next_message(rx).await;
+            if let Some(payload) = catalog_payload(&message) {
+                return payload.clone();
+            }
+        }
     }
 
     fn scene_event(name: &str) -> Value {
@@ -1287,5 +1361,49 @@ mod tests {
         .expect("inspector stayed open with its catalog");
         state.inspector_disappeared("scene").await;
         assert_eq!(state.open_inspector_resource("scene").await, None);
+    }
+
+    #[tokio::test]
+    async fn catalog_pushes_are_deduplicated_until_the_list_changes() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "scene",
+                ActionKind::Scene,
+                scene_key("Live", SceneOutput::Program),
+                false,
+            )
+            .await;
+        wait_segment(&state, "scene", "a", SegmentState::Active).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        // Let the initial paint and getGlobalSettings settle.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector("scene", json!({ "type": "query", "resource": "scenes" }))
+            .await;
+        let first = next_catalog(&mut rx).await;
+        assert_eq!(first["items"][0]["name"], "Live");
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state.push_catalog("scene", "scenes", false).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), rx.recv())
+                .await
+                .is_err(),
+            "an unchanged catalog must not be pushed again"
+        );
+
+        server.set_scenes("Wide", None).await;
+        state.push_catalog("scene", "scenes", false).await;
+        let changed = next_catalog(&mut rx).await;
+        assert_eq!(changed["items"][0]["name"], "Wide");
     }
 }

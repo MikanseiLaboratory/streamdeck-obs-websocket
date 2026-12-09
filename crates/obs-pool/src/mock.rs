@@ -26,6 +26,8 @@ struct MockScenes {
     program: String,
     preview: Option<String>,
     fail_program: bool,
+    transition: String,
+    transition_duration: i64,
 }
 
 impl Default for MockScenes {
@@ -34,6 +36,8 @@ impl Default for MockScenes {
             program: "Live".into(),
             preview: None,
             fail_program: false,
+            transition: "Fade".into(),
+            transition_duration: 300,
         }
     }
 }
@@ -305,18 +309,39 @@ async fn response_data(
         }
         "GetStudioModeEnabled" => (true, json!({"studioModeEnabled": true})),
         "GetCurrentSceneTransitionCursor" => (true, json!({"transitionCursor": 0.0})),
-        "GetCurrentSceneTransition" => (
-            true,
-            json!({
-                "transitionName": "Fade",
-                "transitionUuid": "33333333-3333-3333-3333-333333333333",
-                "transitionKind": "fade_transition",
-                "transitionFixed": false,
-                "transitionDuration": 300,
-                "transitionConfigurable": true,
-                "transitionSettings": {}
-            }),
-        ),
+        "GetCurrentSceneTransition" => {
+            let scenes = scenes.lock().await;
+            (
+                true,
+                json!({
+                    "transitionName": scenes.transition,
+                    "transitionUuid": "33333333-3333-3333-3333-333333333333",
+                    "transitionKind": "fade_transition",
+                    "transitionFixed": false,
+                    "transitionDuration": scenes.transition_duration,
+                    "transitionConfigurable": true,
+                    "transitionSettings": {}
+                }),
+            )
+        }
+        "SetCurrentSceneTransition" => {
+            if let Some(name) = request_data
+                .and_then(|data| data.get("transitionName"))
+                .and_then(Value::as_str)
+            {
+                scenes.lock().await.transition = name.to_string();
+            }
+            (true, json!({}))
+        }
+        "SetCurrentSceneTransitionDuration" => {
+            if let Some(duration) = request_data
+                .and_then(|data| data.get("transitionDuration"))
+                .and_then(Value::as_i64)
+            {
+                scenes.lock().await.transition_duration = duration;
+            }
+            (true, json!({}))
+        }
         "GetOutputStatus" => (
             true,
             json!({
