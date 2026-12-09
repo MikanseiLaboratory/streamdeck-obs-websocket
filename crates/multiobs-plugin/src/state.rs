@@ -48,7 +48,6 @@ struct Runtime {
     inspectors: Mutex<HashMap<String, OpenInspector>>,
     catalog_dirty: Mutex<HashSet<(String, String)>>,
     catalog_notify: Notify,
-    transition_query: Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -78,7 +77,6 @@ impl AppState {
                 inspectors: Mutex::new(HashMap::new()),
                 catalog_dirty: Mutex::new(HashSet::new()),
                 catalog_notify: Notify::new(),
-                transition_query: Mutex::new(()),
             }),
         };
         state.spawn_workers();
@@ -956,20 +954,32 @@ impl AppState {
         } else {
             transition.trim().to_string()
         };
-        // OBS exposes settings only for the current transition, so serialize
-        // the temporary switch/restore used to read a named transition.
-        let _guard = self.runtime.transition_query.lock().await;
-        match ops::transition_details(&client, &requested).await {
-            Ok(details) => {
+        match ops::transition_settings(&client, &requested).await {
+            Ok(ops::TransitionSettingsResult::Current(details)) => {
                 let _ = sender.send_to_property_inspector(
                     context,
                     &json!({
                         "type": "transitionSettings",
                         "transition": details.transition_name,
+                        "current": true,
                         "kind": details.transition_kind,
                         "fixed": details.transition_fixed,
                         "configurable": details.transition_configurable,
                         "settings": details.transition_settings,
+                    }),
+                );
+            }
+            Ok(ops::TransitionSettingsResult::NotCurrent {
+                transition,
+                current,
+            }) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": transition,
+                        "currentTransition": current,
+                        "notCurrent": true,
                     }),
                 );
             }
@@ -1597,6 +1607,51 @@ mod tests {
                 ActionKind::Transition,
                 ActionSettings {
                     shared: ActionParams {
+                        transition_name: "Fade".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+        wait_segment(&state, "transition", "a", SegmentState::Active).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "transition",
+                json!({
+                    "type": "transitionSettings",
+                    "transition": "Fade",
+                    "instance": "a",
+                }),
+            )
+            .await;
+        let payload = next_transition_settings(&mut rx).await;
+        assert_eq!(payload["transition"], "Fade");
+        assert_eq!(payload["current"], true);
+        assert_eq!(payload["kind"], "fade_transition");
+        assert_eq!(payload["configurable"], true);
+        assert_eq!(payload["fixed"], false);
+        assert_eq!(payload["settings"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn transition_settings_for_a_non_current_transition_does_not_switch() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "transition",
+                ActionKind::Transition,
+                ActionSettings {
+                    shared: ActionParams {
                         transition_name: "Wipe".into(),
                         ..ActionParams::default()
                     },
@@ -1624,10 +1679,15 @@ mod tests {
             .await;
         let payload = next_transition_settings(&mut rx).await;
         assert_eq!(payload["transition"], "Wipe");
-        assert_eq!(payload["kind"], "fade_transition");
-        assert_eq!(payload["configurable"], true);
-        assert_eq!(payload["fixed"], false);
-        assert_eq!(payload["settings"], json!({}));
+        assert_eq!(payload["notCurrent"], true);
+        assert_eq!(payload["currentTransition"], "Fade");
+        assert!(payload.get("settings").is_none());
+
+        let requests = server.requests().await;
+        assert!(!requests.iter().any(|request| {
+            request.pointer("/d/requestType").and_then(Value::as_str)
+                == Some("SetCurrentSceneTransition")
+        }));
     }
 
     #[tokio::test]

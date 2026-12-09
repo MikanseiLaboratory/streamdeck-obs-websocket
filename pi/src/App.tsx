@@ -85,6 +85,7 @@ type CatalogItem = { name: string; presentOn: string[]; missingOn: string[] };
 type TransitionDetails = {
   type: "transitionSettings";
   transition: string;
+  current: true;
   kind: string;
   fixed: boolean;
   configurable: boolean;
@@ -93,6 +94,7 @@ type TransitionDetails = {
 
 type TransitionSettingsMessage =
   | TransitionDetails
+  | { type: "transitionSettings"; transition?: string; currentTransition?: string; notCurrent: true }
   | { type: "transitionSettings"; transition?: string; error: string };
 
 function sameJson(left: unknown, right: unknown) {
@@ -830,6 +832,7 @@ function TransitionSettingsEditor({
 }) {
   const send = useSendToPlugin();
   const [details, setDetails] = useState<TransitionDetails | null>(null);
+  const [notCurrent, setNotCurrent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const requestedRef = useRef(transitionName);
@@ -846,6 +849,7 @@ function TransitionSettingsEditor({
     reloadPendingRef.current = false;
     forceApplyRef.current = transitionChanged;
     setDetails(null);
+    setNotCurrent(null);
     setError(null);
     setLoading(true);
     const timer = window.setTimeout(() => {
@@ -866,10 +870,18 @@ function TransitionSettingsEditor({
       setError(payload.error);
       return;
     }
+    if ("notCurrent" in payload) {
+      reloadPendingRef.current = false;
+      setDetails(null);
+      setNotCurrent(payload.currentTransition ?? "another transition");
+      setError(null);
+      return;
+    }
     if (reloadPendingRef.current) {
       reloadPendingRef.current = false;
       onChange(JSON.stringify(payload.settings));
     }
+    setNotCurrent(null);
     setDetails(payload);
     setError(null);
   });
@@ -903,10 +915,16 @@ function TransitionSettingsEditor({
       </p>
       {loading && <p className="transition-note">Loading OBS values…</p>}
       {error && <p className="caution">{error}</p>}
+      {notCurrent && (
+        <p className="caution">
+          OBS only exposes settings for the current transition ({notCurrent}). Select{" "}
+          {transitionName || "this transition"} in OBS to load its values.
+        </p>
+      )}
       {parsed === null && !loading && (
         <p className="caution">Saved settings are not a JSON object. Reload from OBS to replace them.</p>
       )}
-      {parsed && (
+      {parsed && (notCurrent === null || Object.keys(parsed).length > 0) && (
         <TransitionSettingsFields value={parsed} onChange={(next) => onChange(JSON.stringify(next))} />
       )}
       <div className="sdpi-item">

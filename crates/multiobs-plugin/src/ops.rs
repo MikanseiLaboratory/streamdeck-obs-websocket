@@ -52,6 +52,11 @@ pub struct TransitionDetails {
     pub transition_settings: Value,
 }
 
+pub enum TransitionSettingsResult {
+    Current(TransitionDetails),
+    NotCurrent { transition: String, current: String },
+}
+
 pub async fn execute(
     pool: &obs_pool::ObsPool,
     instance_id: &str,
@@ -713,12 +718,14 @@ async fn ensure_transition(client: &Client, params: &ActionParams) -> ObsResult<
     Ok(())
 }
 
-/// Read the settings of a transition, including a named transition that is
-/// not current.
+/// Read the settings of the current transition.
 ///
-/// OBS only exposes settings for the current transition, so a named target is
-/// selected temporarily and the previous transition is restored afterwards.
-pub async fn transition_details(client: &Client, requested: &str) -> ObsResult<TransitionDetails> {
+/// OBS only exposes settings for the current transition, so a named transition
+/// that is not current is reported without changing OBS state.
+pub async fn transition_settings(
+    client: &Client,
+    requested: &str,
+) -> ObsResult<TransitionSettingsResult> {
     let current = client
         .transitions()
         .get_current_scene_transition()
@@ -726,21 +733,12 @@ pub async fn transition_details(client: &Client, requested: &str) -> ObsResult<T
         .map_err(text)?;
     let requested = requested.trim();
     if requested.is_empty() || requested == current.transition_name {
-        return Ok(current.into());
+        return Ok(TransitionSettingsResult::Current(current.into()));
     }
-    client
-        .transitions()
-        .set_current_scene_transition(&SetCurrentSceneTransition::new(requested))
-        .await
-        .map_err(text)?;
-    let target = client.transitions().get_current_scene_transition().await;
-    let restore = client
-        .transitions()
-        .set_current_scene_transition(&SetCurrentSceneTransition::new(&current.transition_name))
-        .await;
-    let target = target.map_err(text)?;
-    restore.map_err(text)?;
-    Ok(target.into())
+    Ok(TransitionSettingsResult::NotCurrent {
+        transition: requested.to_string(),
+        current: current.transition_name,
+    })
 }
 
 impl From<GetCurrentSceneTransitionResponse> for TransitionDetails {
@@ -2029,17 +2027,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transition_details_switch_and_restore_the_current_transition() {
+    async fn transition_settings_does_not_switch_the_current_transition() {
         let (server, pool, id) = connect_one().await;
         let client = pool.client(&id).await.unwrap();
-        let details = transition_details(&client, "Wipe").await.unwrap();
-        assert_eq!(details.transition_name, "Wipe");
-        assert_eq!(details.transition_kind, "fade_transition");
+        match transition_settings(&client, "Wipe").await.unwrap() {
+            TransitionSettingsResult::NotCurrent {
+                transition,
+                current,
+            } => {
+                assert_eq!(transition, "Wipe");
+                assert_eq!(current, "Fade");
+            }
+            _ => panic!("expected a non-current transition"),
+        }
         let requests = server.requests().await;
-        let switches = request_data_all(&requests, "SetCurrentSceneTransition");
-        assert_eq!(switches.len(), 2);
-        assert_eq!(switches[0]["transitionName"], "Wipe");
-        assert_eq!(switches[1]["transitionName"], "Fade");
+        assert!(request_data_all(&requests, "SetCurrentSceneTransition").is_empty());
+
+        match transition_settings(&client, "Fade").await.unwrap() {
+            TransitionSettingsResult::Current(details) => {
+                assert_eq!(details.transition_name, "Fade");
+                assert_eq!(details.transition_kind, "fade_transition");
+            }
+            _ => panic!("expected the current transition"),
+        }
     }
 
     #[test]
