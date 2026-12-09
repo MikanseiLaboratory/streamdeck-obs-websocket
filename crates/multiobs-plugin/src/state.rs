@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +32,9 @@ struct LiveKey {
 }
 
 struct OpenInspector {
-    resource: Option<String>,
+    resources: HashMap<String, String>,
+    last_catalog: HashMap<String, String>,
+    last_status: Option<String>,
 }
 
 struct Runtime {
@@ -44,7 +46,7 @@ struct Runtime {
     dirty_notify: Notify,
     switching: Mutex<HashSet<String>>,
     inspectors: Mutex<HashMap<String, OpenInspector>>,
-    catalog_dirty: Mutex<HashSet<String>>,
+    catalog_dirty: Mutex<HashSet<(String, String)>>,
     catalog_notify: Notify,
 }
 
@@ -160,19 +162,31 @@ impl AppState {
     pub async fn remove_key(&self, context: &str) {
         self.runtime.keys.lock().await.remove(context);
         self.runtime.inspectors.lock().await.remove(context);
-        self.runtime.catalog_dirty.lock().await.remove(context);
+        self.runtime
+            .catalog_dirty
+            .lock()
+            .await
+            .retain(|(dirty, _)| dirty != context);
         if let Some(press) = self.runtime.presses.lock().await.remove(context) {
             press.token.cancel();
         }
     }
 
     pub async fn inspector_appeared(&self, context: &str) {
-        self.remember_inspector(context, None).await;
+        self.remember_inspector(context).await;
+        if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+            inspector.last_catalog.clear();
+            inspector.last_status = None;
+        }
     }
 
     pub async fn inspector_disappeared(&self, context: &str) {
         self.runtime.inspectors.lock().await.remove(context);
-        self.runtime.catalog_dirty.lock().await.remove(context);
+        self.runtime
+            .catalog_dirty
+            .lock()
+            .await
+            .retain(|(dirty, _)| dirty != context);
     }
 
     pub fn begin_press(&self, context: &str) {
@@ -283,10 +297,10 @@ impl AppState {
         let message_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
         match message_type {
             "ready" => {
-                self.remember_inspector(context, None).await;
-                self.push_status(context).await;
-                if let Some(resource) = self.inspector_resource(context).await {
-                    self.push_catalog(context, &resource).await;
+                self.remember_inspector(context).await;
+                self.push_status(context, true).await;
+                for (field, resource) in self.inspector_resources(context).await {
+                    self.push_catalog(context, &field, &resource, true).await;
                 }
             }
             "reconnect" => {
@@ -299,9 +313,29 @@ impl AppState {
                     .get("resource")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                self.remember_inspector(context, Some(resource.to_string()))
+                if !resource.is_empty() {
+                    let field = payload
+                        .get("field")
+                        .and_then(Value::as_str)
+                        .filter(|field| !field.is_empty())
+                        .unwrap_or(resource);
+                    self.remember_inspector(context).await;
+                    if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+                        inspector
+                            .resources
+                            .insert(field.to_string(), resource.to_string());
+                    }
+                    self.push_catalog(context, field, resource, true).await;
+                }
+            }
+            "transitionSettings" => {
+                let transition = payload
+                    .get("transition")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let instance = payload.get("instance").and_then(Value::as_str);
+                self.push_transition_settings(context, transition, instance)
                     .await;
-                self.push_catalog(context, resource).await;
             }
             _ => {}
         }
@@ -701,79 +735,126 @@ impl AppState {
             .cloned()
             .collect();
         for context in contexts {
-            self.push_status(&context).await;
+            self.push_status(&context, false).await;
         }
     }
 
-    async fn remember_inspector(&self, context: &str, resource: Option<String>) {
-        let resource = match resource.filter(|value| !value.is_empty()) {
-            Some(value) => Some(value),
-            None => self
-                .key_snapshot(context)
-                .await
-                .and_then(|key| key.kind.catalog_resource().map(str::to_string)),
-        };
+    async fn remember_inspector(&self, context: &str) {
+        let defaults: Vec<(String, String)> = self
+            .key_snapshot(context)
+            .await
+            .map(|key| {
+                key.kind
+                    .catalog_resources()
+                    .iter()
+                    .map(|(field, resource)| (field.to_string(), resource.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut inspectors = self.runtime.inspectors.lock().await;
         if let Some(inspector) = inspectors.get_mut(context) {
-            if resource.is_some() {
-                inspector.resource = resource;
+            for (field, resource) in defaults {
+                inspector.resources.entry(field).or_insert(resource);
             }
         } else {
-            inspectors.insert(context.to_string(), OpenInspector { resource });
+            inspectors.insert(
+                context.to_string(),
+                OpenInspector {
+                    resources: defaults.into_iter().collect(),
+                    last_catalog: HashMap::new(),
+                    last_status: None,
+                },
+            );
         }
     }
 
-    async fn inspector_resource(&self, context: &str) -> Option<String> {
+    async fn inspector_resources(&self, context: &str) -> Vec<(String, String)> {
         self.runtime
             .inspectors
             .lock()
             .await
             .get(context)
-            .and_then(|inspector| inspector.resource.clone())
+            .map(|inspector| {
+                inspector
+                    .resources
+                    .iter()
+                    .map(|(field, resource)| (field.clone(), resource.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    async fn inspector_resource_for(&self, context: &str, field: &str) -> Option<String> {
+        self.runtime
+            .inspectors
+            .lock()
+            .await
+            .get(context)
+            .and_then(|inspector| inspector.resources.get(field).cloned())
     }
 
     async fn schedule_catalog_refresh(&self, refresh: ops::CatalogRefresh) {
         if matches!(refresh, ops::CatalogRefresh::None) {
             return;
         }
-        let contexts: Vec<String> = {
+        let pairs: Vec<(String, String)> = {
             let inspectors = self.runtime.inspectors.lock().await;
             inspectors
                 .iter()
-                .filter(|(_, inspector)| match refresh {
-                    ops::CatalogRefresh::All => inspector.resource.is_some(),
-                    ops::CatalogRefresh::Resource(name) => {
-                        inspector.resource.as_deref() == Some(name)
-                    }
-                    ops::CatalogRefresh::None => false,
+                .flat_map(|(context, inspector)| {
+                    inspector
+                        .resources
+                        .iter()
+                        .filter(|(_, resource)| match refresh {
+                            ops::CatalogRefresh::All => true,
+                            ops::CatalogRefresh::Resource(name) => {
+                                catalog_refresh_matches(resource, name)
+                            }
+                            ops::CatalogRefresh::None => false,
+                        })
+                        .map(|(field, _)| (context.clone(), field.clone()))
                 })
-                .map(|(context, _)| context.clone())
                 .collect()
         };
-        if contexts.is_empty() {
+        if pairs.is_empty() {
             return;
         }
-        self.runtime.catalog_dirty.lock().await.extend(contexts);
+        self.runtime.catalog_dirty.lock().await.extend(pairs);
         self.runtime.catalog_notify.notify_waiters();
     }
 
-    async fn push_status(&self, context: &str) {
+    async fn push_status(&self, context: &str, force: bool) {
+        let instances = self.pool.statuses().await;
+        let payload = json!({"type": "status", "instances": instances});
+        let signature = payload.to_string();
+        if !force
+            && self
+                .runtime
+                .inspectors
+                .lock()
+                .await
+                .get(context)
+                .and_then(|inspector| inspector.last_status.as_deref())
+                == Some(signature.as_str())
+        {
+            return;
+        }
         let Some(sender) = self.runtime.sender.lock().await.clone() else {
             return;
         };
-        let instances = self.pool.statuses().await;
-        let _ = sender.send_to_property_inspector(
-            context,
-            &json!({"type": "status", "instances": instances}),
-        );
+        if sender.send_to_property_inspector(context, &payload).is_ok() {
+            if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+                inspector.last_status = Some(signature);
+            }
+        }
     }
 
-    async fn push_catalog(&self, context: &str, resource: &str) {
+    async fn push_catalog(&self, context: &str, field: &str, resource: &str, force: bool) {
         let Some(snapshot) = self.key_snapshot(context).await else {
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
-        let mut present: HashMap<String, Vec<String>> = HashMap::new();
+        let mut present: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for id in &targets {
             let Ok(client) = self.pool.client(id).await else {
                 continue;
@@ -800,13 +881,119 @@ impl AppState {
                 })
             })
             .collect();
+        let payload = json!({
+            "type": "catalog",
+            "field": field,
+            "resource": resource,
+            "items": items,
+        });
+        let signature = payload.to_string();
+        if !force
+            && self
+                .runtime
+                .inspectors
+                .lock()
+                .await
+                .get(context)
+                .and_then(|inspector| inspector.last_catalog.get(field))
+                == Some(&signature)
+        {
+            return;
+        }
         let Some(sender) = self.runtime.sender.lock().await.clone() else {
             return;
         };
-        let _ = sender.send_to_property_inspector(
-            context,
-            &json!({"type": "catalog", "resource": resource, "items": items}),
-        );
+        if sender.send_to_property_inspector(context, &payload).is_ok() {
+            if let Some(inspector) = self.runtime.inspectors.lock().await.get_mut(context) {
+                inspector.last_catalog.insert(field.to_string(), signature);
+            }
+        }
+    }
+
+    async fn push_transition_settings(
+        &self,
+        context: &str,
+        transition: &str,
+        instance: Option<&str>,
+    ) {
+        let Some(snapshot) = self.key_snapshot(context).await else {
+            return;
+        };
+        let targets = self.targets_for(&snapshot.settings).await;
+        let id = instance
+            .filter(|id| targets.iter().any(|target| target == id))
+            .map(str::to_string)
+            .or_else(|| targets.first().cloned());
+        let Some(sender) = self.runtime.sender.lock().await.clone() else {
+            return;
+        };
+        let Some(id) = id else {
+            let _ = sender.send_to_property_inspector(
+                context,
+                &json!({
+                    "type": "transitionSettings",
+                    "transition": transition,
+                    "error": "No OBS instance is selected.",
+                }),
+            );
+            return;
+        };
+        let Ok(client) = self.pool.client(&id).await else {
+            let _ = sender.send_to_property_inspector(
+                context,
+                &json!({
+                    "type": "transitionSettings",
+                    "transition": transition,
+                    "error": "The selected OBS instance is not connected.",
+                }),
+            );
+            return;
+        };
+        let requested = if transition.trim().is_empty() {
+            snapshot.settings.params_for(&id).transition_name.clone()
+        } else {
+            transition.trim().to_string()
+        };
+        match ops::transition_settings(&client, &requested).await {
+            Ok(ops::TransitionSettingsResult::Current(details)) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": details.transition_name,
+                        "current": true,
+                        "kind": details.transition_kind,
+                        "fixed": details.transition_fixed,
+                        "configurable": details.transition_configurable,
+                        "settings": details.transition_settings,
+                    }),
+                );
+            }
+            Ok(ops::TransitionSettingsResult::NotCurrent {
+                transition,
+                current,
+            }) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": transition,
+                        "currentTransition": current,
+                        "notCurrent": true,
+                    }),
+                );
+            }
+            Err(error) => {
+                let _ = sender.send_to_property_inspector(
+                    context,
+                    &json!({
+                        "type": "transitionSettings",
+                        "transition": requested,
+                        "error": error,
+                    }),
+                );
+            }
+        }
     }
 
     async fn targets_for(&self, settings: &ActionSettings) -> Vec<String> {
@@ -882,20 +1069,26 @@ impl AppState {
             loop {
                 let wait = catalogs.runtime.catalog_notify.notified();
                 tokio::pin!(wait);
+                // Register before checking so a refresh queued between the
+                // check and the await cannot be missed.
+                wait.as_mut().enable();
                 if catalogs.runtime.catalog_dirty.lock().await.is_empty() {
                     wait.await;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
-                let contexts: Vec<String> = catalogs
+                let pairs: Vec<(String, String)> = catalogs
                     .runtime
                     .catalog_dirty
                     .lock()
                     .await
                     .drain()
                     .collect();
-                for context in contexts {
-                    if let Some(resource) = catalogs.inspector_resource(&context).await {
-                        catalogs.push_catalog(&context, &resource).await;
+                for (context, field) in pairs {
+                    if let Some(resource) = catalogs.inspector_resource_for(&context, &field).await
+                    {
+                        catalogs
+                            .push_catalog(&context, &field, &resource, false)
+                            .await;
                     }
                 }
             }
@@ -919,6 +1112,20 @@ impl AppState {
                 }
             }
         });
+    }
+}
+
+fn catalog_refresh_matches(resource: &str, refresh: &str) -> bool {
+    if resource == refresh {
+        return true;
+    }
+    match refresh {
+        // Scenes are also sources, and adding or renaming one can change the
+        // items shown for the currently selected scene.
+        "scenes" => matches!(resource, "sources" | "sceneItems"),
+        // Inputs are sources, and removing an input can remove its filters.
+        "inputs" => matches!(resource, "sources" | "sceneItems" | "filters"),
+        _ => false,
     }
 }
 
@@ -1035,8 +1242,8 @@ impl AppState {
         self.runtime.switching.lock().await.contains(id)
     }
 
-    pub async fn open_inspector_resource(&self, context: &str) -> Option<String> {
-        self.inspector_resource(context).await
+    pub async fn open_inspector_resource(&self, context: &str, field: &str) -> Option<String> {
+        self.inspector_resource_for(context, field).await
     }
 }
 
@@ -1047,6 +1254,7 @@ mod tests {
         ActionParams, ActionSettings, CommonSettings, GlobalSettings, InstanceConfig, SceneOutput,
     };
     use obs_pool::mock::MockObs;
+    use streamdeck_plugin::CommandSender;
 
     const SCENE_UUID: &str = "11111111-1111-1111-1111-111111111111";
 
@@ -1113,6 +1321,46 @@ mod tests {
         })
         .await
         .unwrap_or_else(|_| panic!("{context}/{id} did not become {expected:?}"));
+    }
+
+    async fn next_message(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Value {
+        let text = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("message within timeout")
+            .expect("command channel is open");
+        serde_json::from_str(&text).expect("command is JSON")
+    }
+
+    fn catalog_payload(message: &Value) -> Option<&Value> {
+        if message.get("event").and_then(Value::as_str) != Some("sendToPropertyInspector") {
+            return None;
+        }
+        let payload = message.get("payload")?;
+        (payload.get("type").and_then(Value::as_str) == Some("catalog")).then_some(payload)
+    }
+
+    async fn next_catalog(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Value {
+        loop {
+            let message = next_message(rx).await;
+            if let Some(payload) = catalog_payload(&message) {
+                return payload.clone();
+            }
+        }
+    }
+
+    async fn next_transition_settings(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) -> Value {
+        loop {
+            let message = next_message(rx).await;
+            if message.get("event").and_then(Value::as_str) != Some("sendToPropertyInspector") {
+                continue;
+            }
+            let payload = message.get("payload").cloned().unwrap_or(Value::Null);
+            if payload.get("type").and_then(Value::as_str) == Some("transitionSettings") {
+                return payload;
+            }
+        }
     }
 
     fn scene_event(name: &str) -> Value {
@@ -1277,7 +1525,12 @@ mod tests {
         state.handle_inspector("scene", json!({ "type": "ready" }));
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if state.open_inspector_resource("scene").await.as_deref() == Some("scenes") {
+                if state
+                    .open_inspector_resource("scene", "sceneName")
+                    .await
+                    .as_deref()
+                    == Some("scenes")
+                {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1286,6 +1539,226 @@ mod tests {
         .await
         .expect("inspector stayed open with its catalog");
         state.inspector_disappeared("scene").await;
-        assert_eq!(state.open_inspector_resource("scene").await, None);
+        assert_eq!(
+            state.open_inspector_resource("scene", "sceneName").await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn catalog_pushes_are_deduplicated_until_the_list_changes() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "scene",
+                ActionKind::Scene,
+                scene_key("Live", SceneOutput::Program),
+                false,
+            )
+            .await;
+        wait_segment(&state, "scene", "a", SegmentState::Active).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        // Let the initial paint and getGlobalSettings settle.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "scene",
+                json!({ "type": "query", "resource": "scenes", "field": "sceneName" }),
+            )
+            .await;
+        let first = next_catalog(&mut rx).await;
+        assert_eq!(first["items"][0]["name"], "Live");
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .push_catalog("scene", "sceneName", "scenes", false)
+            .await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), rx.recv())
+                .await
+                .is_err(),
+            "an unchanged catalog must not be pushed again"
+        );
+
+        server.set_scenes("Wide", None).await;
+        state
+            .push_catalog("scene", "sceneName", "scenes", false)
+            .await;
+        let changed = next_catalog(&mut rx).await;
+        assert_eq!(changed["items"][0]["name"], "Wide");
+    }
+
+    #[tokio::test]
+    async fn transition_settings_message_returns_obs_values() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "transition",
+                ActionKind::Transition,
+                ActionSettings {
+                    shared: ActionParams {
+                        transition_name: "Fade".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+        wait_segment(&state, "transition", "a", SegmentState::Active).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "transition",
+                json!({
+                    "type": "transitionSettings",
+                    "transition": "Fade",
+                    "instance": "a",
+                }),
+            )
+            .await;
+        let payload = next_transition_settings(&mut rx).await;
+        assert_eq!(payload["transition"], "Fade");
+        assert_eq!(payload["current"], true);
+        assert_eq!(payload["kind"], "fade_transition");
+        assert_eq!(payload["configurable"], true);
+        assert_eq!(payload["fixed"], false);
+        assert_eq!(payload["settings"], json!({}));
+    }
+
+    #[tokio::test]
+    async fn transition_settings_for_a_non_current_transition_does_not_switch() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "transition",
+                ActionKind::Transition,
+                ActionSettings {
+                    shared: ActionParams {
+                        transition_name: "Wipe".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+        wait_segment(&state, "transition", "a", SegmentState::Inactive).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "transition",
+                json!({
+                    "type": "transitionSettings",
+                    "transition": "Wipe",
+                    "instance": "a",
+                }),
+            )
+            .await;
+        let payload = next_transition_settings(&mut rx).await;
+        assert_eq!(payload["transition"], "Wipe");
+        assert_eq!(payload["notCurrent"], true);
+        assert_eq!(payload["currentTransition"], "Fade");
+        assert!(payload.get("settings").is_none());
+
+        let requests = server.requests().await;
+        assert!(!requests.iter().any(|request| {
+            request.pointer("/d/requestType").and_then(Value::as_str)
+                == Some("SetCurrentSceneTransition")
+        }));
+    }
+
+    #[tokio::test]
+    async fn catalogs_are_keyed_by_their_setting_field() {
+        let server = MockObs::spawn(None).await;
+        let state = AppState::new(PoolOptions::for_tests());
+        connect(&state, &[("a", &server)]).await;
+        state
+            .upsert_key(
+                "source",
+                ActionKind::Source,
+                ActionSettings {
+                    shared: ActionParams {
+                        scene_name: "Live".into(),
+                        source_name: "Camera".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+        state
+            .upsert_key(
+                "screenshot",
+                ActionKind::Screenshot,
+                ActionSettings {
+                    shared: ActionParams {
+                        source_name: "Camera".into(),
+                        ..ActionParams::default()
+                    },
+                    ..ActionSettings::default()
+                },
+                false,
+            )
+            .await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.note_sender(CommandSender::new(tx, "plugin")).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while rx.try_recv().is_ok() {}
+
+        state
+            .dispatch_inspector(
+                "source",
+                json!({
+                    "type": "query",
+                    "resource": "sceneItems",
+                    "field": "sourceName",
+                }),
+            )
+            .await;
+        let source_items = next_catalog(&mut rx).await;
+        assert_eq!(source_items["field"], "sourceName");
+        assert_eq!(source_items["resource"], "sceneItems");
+        assert_eq!(source_items["items"][0]["name"], "Camera");
+
+        state
+            .dispatch_inspector(
+                "screenshot",
+                json!({
+                    "type": "query",
+                    "resource": "sources",
+                    "field": "sourceName",
+                }),
+            )
+            .await;
+        let sources = next_catalog(&mut rx).await;
+        assert_eq!(sources["field"], "sourceName");
+        assert_eq!(sources["resource"], "sources");
+        assert_eq!(sources["items"][0]["name"], "Live");
+        assert_eq!(sources["items"][1]["name"], "Mic");
     }
 }

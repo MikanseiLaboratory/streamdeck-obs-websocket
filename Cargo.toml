@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/obs-pool", "crates/multiobs-plugin"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -12,8 +12,8 @@ license = "MIT OR Apache-2.0"
 async-trait = "0.1"
 base64 = "0.22"
 futures-util = "0.3"
-obs-websocket = { git = "https://github.com/MikanseiLaboratory/obs-websocket-rs", rev = "8fe8125ffa23e67c76741c3bfdb74b52a3a7e907", default-features = false }
-obs-websocket-core = { git = "https://github.com/MikanseiLaboratory/obs-websocket-rs", rev = "8fe8125ffa23e67c76741c3bfdb74b52a3a7e907" }
+obs-websocket = { git = "https://github.com/MikanseiLaboratory/obs-websocket-rs", rev = "f9ce86496bb0ff5ea76e90f3c167a420b305e58b", default-features = false }
+obs-websocket-core = { git = "https://github.com/MikanseiLaboratory/obs-websocket-rs", rev = "f9ce86496bb0ff5ea76e90f3c167a420b305e58b" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
