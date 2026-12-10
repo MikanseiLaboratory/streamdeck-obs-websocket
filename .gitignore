@@ -6,3 +6,6 @@ crates/multiobs-plugin/bindings
 .DS_Store
 *.streamDeckPlugin
 artifacts
+
+tools/marketplace/node_modules
+/marketplace/build

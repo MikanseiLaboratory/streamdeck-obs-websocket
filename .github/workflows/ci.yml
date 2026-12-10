@@ -21,6 +21,8 @@ jobs:
         working-directory: pi
       - run: npm run build
         working-directory: pi
+      - name: Check Marketplace requirements
+        run: node tools/marketplace/check-marketplace.mjs
 
   build:
     strategy:

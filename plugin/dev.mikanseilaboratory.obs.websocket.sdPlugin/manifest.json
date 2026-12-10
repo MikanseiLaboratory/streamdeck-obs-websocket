@@ -1,19 +1,22 @@
 {
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "dev.mikanseilaboratory.obs.websocket",
-  "Name": "OBS Websocket [MikanseiLaboratory]",
-  "Author": "未完成成果物研究所",
-  "Description": "Control any number of OBS Studio instances from Stream Deck.",
-  "Version": "0.1.2.0",
-  "Icon": "images/icon",
-  "Category": "OBS Websocket [MikanseiLaboratory]",
-  "CategoryIcon": "images/icon",
+  "Name": "OBS Remote",
+  "Author": "MikanseiLaboratory",
+  "Description": "OBS Remote puts any OBS Studio instance on your Stream Deck. Start and stop streaming or recording, switch scenes, mute sources and run studio mode from one deck, or from several OBS machines on your network.\n\nKeys show live state: they light up while streaming or recording, follow scene and source changes, and update the moment OBS changes. On Stream Deck +, dials control volume, audio balance, transition duration and media jog.\n\n- Any number of OBS Studio instances, named in the property inspector\n- Stream, record, record pause, replay buffer and virtual camera\n- Studio mode, studio transition, scenes and source visibility\n- Audio mute, filters, scene collections and profiles\n- Screenshot, chapter marker, media control and stats\n- Raw request and raw batch for anything the actions do not cover\n- Keys and Stream Deck + dials\n\nRequirements: OBS Studio 30.2 or later with its bundled WebSocket server enabled (Tools > WebSocket Server Settings), Stream Deck 7.1 or later, Windows 10 or 11 (64-bit) or macOS 13 Ventura or later. The plugin only talks to OBS on your own network and collects no data.\n\nListing artwork was created with AI assistance and edited by hand.",
+  "Version": "0.2.0.0",
+  "Icon": "images/plugin",
+  "Category": "OBS Remote",
+  "CategoryIcon": "images/category",
   "CodePath": "bin/plugin",
   "CodePathWin": "bin/plugin.exe",
   "CodePathMac": "bin/plugin",
   "PropertyInspectorPath": "propertyinspector/index.html",
-  "SDKVersion": 2,
+  "SupportURL": "https://github.com/MikanseiLaboratory/streamdeck-obs-websocket/issues",
+  "URL": "https://github.com/MikanseiLaboratory/streamdeck-obs-websocket",
+  "SDKVersion": 3,
   "Software": {
-    "MinimumVersion": "6.4"
+    "MinimumVersion": "7.1"
   },
   "OS": [
     {
@@ -22,347 +25,347 @@
     },
     {
       "Platform": "mac",
-      "MinimumVersion": "10.15"
+      "MinimumVersion": "13"
     }
   ],
   "Actions": [
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.stream",
       "Name": "Stream",
-      "Icon": "images/icon",
+      "Icon": "images/actions/stream",
       "Tooltip": "Toggle streaming. Long press stops.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/stream"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/stream"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.record",
       "Name": "Record",
-      "Icon": "images/icon",
+      "Icon": "images/actions/record",
       "Tooltip": "Toggle recording. Long press stops.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/record"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/record"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.recordpause",
       "Name": "Record Pause",
-      "Icon": "images/icon",
+      "Icon": "images/actions/record-pause",
       "Tooltip": "Pause or resume recording.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/record-pause"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/record-pause"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.replay",
       "Name": "Replay Buffer",
-      "Icon": "images/icon",
+      "Icon": "images/actions/replay",
       "Tooltip": "Toggle the replay buffer. Long press stops it.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/replay"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/replay"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.savereplay",
       "Name": "Save Replay",
-      "Icon": "images/icon",
+      "Icon": "images/actions/save-replay",
       "Tooltip": "Save the replay buffer.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/save-replay"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.virtualcam",
       "Name": "Virtual Camera",
-      "Icon": "images/icon",
+      "Icon": "images/actions/virtual-cam",
       "Tooltip": "Toggle the virtual camera. Long press stops it.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/virtual-cam"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/virtual-cam"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.studiomode",
       "Name": "Studio Mode",
-      "Icon": "images/icon",
+      "Icon": "images/actions/studio-mode",
       "Tooltip": "Toggle studio mode. Long press turns it off.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/studio-mode"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/studio-mode"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.studiotransition",
       "Name": "Studio Transition",
-      "Icon": "images/icon",
+      "Icon": "images/actions/studio-transition",
       "Tooltip": "Trigger the studio mode transition.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/studio-transition"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.scene",
       "Name": "Scene",
-      "Icon": "images/icon",
+      "Icon": "images/actions/scene",
       "Tooltip": "Switch the program scene. Long press sets the preview scene.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/scene"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/scene"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.source",
       "Name": "Source Visibility",
-      "Icon": "images/icon",
+      "Icon": "images/actions/source",
       "Tooltip": "Toggle a source. Long press hides it.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/source"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/source"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.mute",
       "Name": "Audio Mute",
-      "Icon": "images/icon",
+      "Icon": "images/actions/mute",
       "Tooltip": "Toggle mute. Long press mutes.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/mute"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/mute"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.filter",
       "Name": "Filter",
-      "Icon": "images/icon",
+      "Icon": "images/actions/filter",
       "Tooltip": "Toggle a filter. Long press disables it.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/filter"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/filter"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.collection",
       "Name": "Scene Collection",
-      "Icon": "images/icon",
+      "Icon": "images/actions/collection",
       "Tooltip": "Switch scene collection.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/collection"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/collection"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.profile",
       "Name": "Profile",
-      "Icon": "images/icon",
+      "Icon": "images/actions/profile",
       "Tooltip": "Switch the OBS profile.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/profile"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/profile"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.screenshot",
       "Name": "Screenshot",
-      "Icon": "images/icon",
+      "Icon": "images/actions/screenshot",
       "Tooltip": "Save a source screenshot.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/screenshot"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.hotkey",
       "Name": "Hotkey",
-      "Icon": "images/icon",
+      "Icon": "images/actions/hotkey",
       "Tooltip": "Trigger an OBS hotkey.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/hotkey"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.refreshbrowser",
       "Name": "Refresh Browser",
-      "Icon": "images/icon",
+      "Icon": "images/actions/refresh-browser",
       "Tooltip": "Refresh a browser source.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/refresh-browser"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.refreshcapture",
       "Name": "Refresh Capture",
-      "Icon": "images/icon",
+      "Icon": "images/actions/refresh-capture",
       "Tooltip": "Reactivate a capture device.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/refresh-capture"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.chapter",
       "Name": "Chapter Marker",
-      "Icon": "images/icon",
+      "Icon": "images/actions/chapter",
       "Tooltip": "Create a recording chapter.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/chapter"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.media",
       "Name": "Media Control",
-      "Icon": "images/icon",
+      "Icon": "images/actions/media",
       "Tooltip": "Control a media source.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/media"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/media"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.stats",
       "Name": "Stats",
-      "Icon": "images/icon",
+      "Icon": "images/actions/stats",
       "Tooltip": "Show OBS performance stats.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/stats"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.volume",
       "Name": "Volume Dial",
-      "Icon": "images/icon",
+      "Icon": "images/actions/volume",
       "Tooltip": "Adjust input volume. Press to mute.",
       "Controllers": [
         "Encoder"
@@ -377,121 +380,121 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/volume"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.raw",
       "Name": "Raw Request",
-      "Icon": "images/icon",
+      "Icon": "images/actions/raw",
       "Tooltip": "Send one obs-websocket request.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/raw"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.rawbatch",
       "Name": "Raw Batch",
-      "Icon": "images/icon",
+      "Icon": "images/actions/raw-batch",
       "Tooltip": "Send an obs-websocket request batch.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/raw-batch"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.splitrecord",
       "Name": "Split Recording",
-      "Icon": "images/icon",
+      "Icon": "images/actions/split-record",
       "Tooltip": "Split the current recording file.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/split-record"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.transition",
       "Name": "Transition",
-      "Icon": "images/icon",
+      "Icon": "images/actions/transition",
       "Tooltip": "Select the current scene transition.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/transition"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/transition"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.projector",
       "Name": "Projector",
-      "Icon": "images/icon",
+      "Icon": "images/actions/projector",
       "Tooltip": "Open a projector on the OBS machine.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/projector"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.output",
       "Name": "Output",
-      "Icon": "images/icon",
+      "Icon": "images/actions/output",
       "Tooltip": "Toggle an output. Long press stops it.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/output"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/output"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.monitor",
       "Name": "Audio Monitoring",
-      "Icon": "images/icon",
+      "Icon": "images/actions/monitor",
       "Tooltip": "Toggle audio monitoring. Long press turns it off.",
       "Controllers": [
         "Keypad"
       ],
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/monitor"
         },
         {
-          "Image": "images/icon"
+          "Image": "images/keys/monitor"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.tbar",
       "Name": "T-Bar",
-      "Icon": "images/icon",
+      "Icon": "images/actions/tbar",
       "Tooltip": "Move the studio T-Bar. Press to transition.",
       "Controllers": [
         "Encoder"
@@ -506,14 +509,14 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/tbar"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.transitionduration",
       "Name": "Transition Duration",
-      "Icon": "images/icon",
+      "Icon": "images/actions/transition-duration",
       "Tooltip": "Adjust transition duration. Press to transition.",
       "Controllers": [
         "Encoder"
@@ -528,14 +531,14 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/transition-duration"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.mediajog",
       "Name": "Media Jog",
-      "Icon": "images/icon",
+      "Icon": "images/actions/media-jog",
       "Tooltip": "Seek a media source. Press to play or pause.",
       "Controllers": [
         "Encoder"
@@ -550,14 +553,14 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/media-jog"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.balance",
       "Name": "Audio Balance",
-      "Icon": "images/icon",
+      "Icon": "images/actions/balance",
       "Tooltip": "Adjust input balance. Press to center.",
       "Controllers": [
         "Encoder"
@@ -572,14 +575,14 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/balance"
         }
       ]
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.syncoffset",
       "Name": "Audio Sync Offset",
-      "Icon": "images/icon",
+      "Icon": "images/actions/sync-offset",
       "Tooltip": "Adjust audio sync offset. Press to reset.",
       "Controllers": [
         "Encoder"
@@ -594,7 +597,7 @@
       },
       "States": [
         {
-          "Image": "images/icon"
+          "Image": "images/keys/sync-offset"
         }
       ]
     }
