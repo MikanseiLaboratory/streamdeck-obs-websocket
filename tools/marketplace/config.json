@@ -1,0 +1,341 @@
+{
+  "uuid": "dev.mikanseilaboratory.obs.websocket",
+  "plugin": "plugin/dev.mikanseilaboratory.obs.websocket.sdPlugin",
+  "product": "OBS Remote",
+  "wordmark": [
+    "OBS",
+    "Remote"
+  ],
+  "accent": "#2fb3a8",
+  "mark": "stream",
+  "render": "crates/multiobs-plugin/src/render.rs",
+  "actions": "crates/multiobs-plugin/src/actions.rs",
+  "backdrops": {
+    "hero": "hero-stream.png",
+    "feature": "hero-stream.png",
+    "glow": "icon-backdrop.png"
+  },
+  "chips": [
+    "Windows",
+    "macOS",
+    "Stream Deck XL",
+    "Stream Deck +"
+  ],
+  "thumbnail": {
+    "eyebrow": "STREAM DECK PLUGIN",
+    "subtitle": "Control every OBS Studio instance from one deck.",
+    "bullets": [
+      "Streaming, recording and studio mode on one deck",
+      "Keys light up with the live state of every output",
+      "Dials for volume, balance, transitions and jog"
+    ]
+  },
+  "deck": [
+    {
+      "kind": "Stream",
+      "label": "LIVE",
+      "bar": "program"
+    },
+    {
+      "kind": "Record",
+      "label": "REC",
+      "bar": "program"
+    },
+    {
+      "kind": "RecordPause",
+      "label": "PAUSE",
+      "bar": null
+    },
+    {
+      "kind": "Replay",
+      "label": "REPLAY",
+      "bar": "amber"
+    },
+    {
+      "kind": "SaveReplay",
+      "label": "SAVE",
+      "bar": null
+    },
+    {
+      "kind": "VirtualCam",
+      "label": "VCAM",
+      "bar": null
+    },
+    {
+      "kind": "StudioMode",
+      "label": "STUDIO",
+      "bar": "blue"
+    },
+    {
+      "kind": "StudioTransition",
+      "label": "TRANS",
+      "bar": null
+    },
+    {
+      "kind": "Scene",
+      "label": "SCENE",
+      "bar": null
+    },
+    {
+      "kind": "Source",
+      "label": "SOURCE",
+      "bar": null
+    },
+    {
+      "kind": "Mute",
+      "label": "MUTE",
+      "bar": "program"
+    },
+    {
+      "kind": "Filter",
+      "label": "FILTER",
+      "bar": null
+    },
+    {
+      "kind": "Collection",
+      "label": "COLL",
+      "bar": null
+    },
+    {
+      "kind": "Profile",
+      "label": "PROFILE",
+      "bar": null
+    },
+    {
+      "kind": "Screenshot",
+      "label": "SHOT",
+      "bar": null
+    },
+    {
+      "kind": "Hotkey",
+      "label": "HOTKEY",
+      "bar": null
+    },
+    {
+      "kind": "RefreshBrowser",
+      "label": "WEB",
+      "bar": null
+    },
+    {
+      "kind": "RefreshCapture",
+      "label": "CAP",
+      "bar": null
+    },
+    {
+      "kind": "Chapter",
+      "label": "MARK",
+      "bar": "amber"
+    },
+    {
+      "kind": "Media",
+      "label": "MEDIA",
+      "bar": null
+    },
+    {
+      "kind": "Stats",
+      "label": "STATS",
+      "bar": null
+    },
+    {
+      "kind": "Transition",
+      "label": "TR",
+      "bar": null
+    },
+    {
+      "kind": "Projector",
+      "label": "PROJ",
+      "bar": null
+    },
+    {
+      "kind": "Output",
+      "label": "OUT",
+      "bar": null
+    },
+    {
+      "kind": "Monitor",
+      "label": "MON",
+      "bar": null
+    },
+    {
+      "kind": "Tbar",
+      "label": "T-BAR",
+      "bar": null
+    },
+    {
+      "kind": "TransitionDuration",
+      "label": "DUR",
+      "bar": null
+    },
+    {
+      "kind": "MediaJog",
+      "label": "JOG",
+      "bar": null
+    },
+    {
+      "kind": "Balance",
+      "label": "BAL",
+      "bar": null
+    },
+    {
+      "kind": "SyncOffset",
+      "label": "SYNC",
+      "bar": null
+    },
+    {
+      "kind": "Volume",
+      "label": "VOL",
+      "bar": "accent"
+    },
+    {
+      "kind": "Raw",
+      "label": "RAW",
+      "bar": null
+    }
+  ],
+  "gallery": [
+    {
+      "scene": "deck",
+      "slug": "live-state",
+      "backdrop": "hero",
+      "eyebrow": "LIVE STATE",
+      "title": "Every key shows the truth",
+      "body": "Streaming, recording and studio mode, at a glance.",
+      "bullets": [
+        "Red bar while streaming or recording",
+        "Keys follow OBS, whichever operator changed it",
+        "Works with multi actions and profile switches"
+      ],
+      "footnote": "State follows OBS Studio in real time, not on a timer."
+    },
+    {
+      "scene": "panel",
+      "slug": "dials",
+      "backdrop": "feature",
+      "eyebrow": "STREAM DECK +",
+      "title": "Dials that read back",
+      "body": "Turn a knob, see the exact value.",
+      "footnote": "Volume, balance, transition duration, media jog and audio sync offset.",
+      "cells": [
+        {
+          "kind": "Volume",
+          "label": "Volume",
+          "value": "-12.0 dB",
+          "fill": 0.55
+        },
+        {
+          "kind": "Balance",
+          "label": "Balance",
+          "value": "L 20",
+          "fill": 0.38
+        },
+        {
+          "kind": "TransitionDuration",
+          "label": "Transition",
+          "value": "300 ms",
+          "fill": 0.44
+        },
+        {
+          "kind": "MediaJog",
+          "label": "Media jog",
+          "value": "00:12:04",
+          "fill": 0.62
+        }
+      ]
+    },
+    {
+      "scene": "tiles",
+      "slug": "functions",
+      "backdrop": "hero",
+      "eyebrow": "EVERY FUNCTION",
+      "title": "Built for a live show",
+      "bullets": [
+        "34 actions: streaming, scenes, audio, replay",
+        "Raw request and batch for anything else",
+        "Several OBS instances on one deck",
+        "Keys, Stream Deck + dials and layouts"
+      ],
+      "cells": [
+        {
+          "kind": "Stream",
+          "label": "LIVE",
+          "bar": "program"
+        },
+        {
+          "kind": "Record",
+          "label": "REC",
+          "bar": "program"
+        },
+        {
+          "kind": "Replay",
+          "label": "REPLAY",
+          "bar": "amber"
+        },
+        {
+          "kind": "VirtualCam",
+          "label": "VCAM",
+          "bar": "blue"
+        },
+        {
+          "kind": "Scene",
+          "label": "SCENE",
+          "bar": null
+        },
+        {
+          "kind": "Source",
+          "label": "SRC",
+          "bar": null
+        },
+        {
+          "kind": "Mute",
+          "label": "MUTE",
+          "bar": "program"
+        },
+        {
+          "kind": "Filter",
+          "label": "FILTER",
+          "bar": null
+        },
+        {
+          "kind": "Screenshot",
+          "label": "SHOT",
+          "bar": null
+        },
+        {
+          "kind": "Media",
+          "label": "MEDIA",
+          "bar": null
+        },
+        {
+          "kind": "Stats",
+          "label": "STATS",
+          "bar": null
+        },
+        {
+          "kind": "Tbar",
+          "label": "T-BAR",
+          "bar": null
+        },
+        {
+          "kind": "Output",
+          "label": "OUT",
+          "bar": null
+        },
+        {
+          "kind": "Raw",
+          "label": "RAW",
+          "bar": null
+        },
+        {
+          "kind": "Profile",
+          "label": "PROF",
+          "bar": null
+        },
+        {
+          "kind": "Hotkey",
+          "label": "KEY",
+          "bar": null
+        }
+      ]
+    }
+  ]
+}
