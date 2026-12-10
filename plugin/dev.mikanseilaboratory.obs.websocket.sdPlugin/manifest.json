@@ -315,7 +315,8 @@
         {
           "Image": "images/keys/refresh-capture"
         }
-      ]
+      ],
+      "VisibleInActionsList": false
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.chapter",
@@ -329,7 +330,8 @@
         {
           "Image": "images/keys/chapter"
         }
-      ]
+      ],
+      "VisibleInActionsList": false
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.media",
@@ -410,7 +412,8 @@
         {
           "Image": "images/keys/raw-batch"
         }
-      ]
+      ],
+      "VisibleInActionsList": false
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.splitrecord",
@@ -424,7 +427,8 @@
         {
           "Image": "images/keys/split-record"
         }
-      ]
+      ],
+      "VisibleInActionsList": false
     },
     {
       "UUID": "dev.mikanseilaboratory.obs.websocket.transition",
