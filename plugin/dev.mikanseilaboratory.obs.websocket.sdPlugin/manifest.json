@@ -4,7 +4,7 @@
   "Name": "OBS Remote",
   "Author": "MikanseiLaboratory",
   "Description": "OBS Remote puts any OBS Studio instance on your Stream Deck. Start and stop streaming or recording, switch scenes, mute sources and run studio mode from one deck, or from several OBS machines on your network.\n\nKeys show live state: they light up while streaming or recording, follow scene and source changes, and update the moment OBS changes. On Stream Deck +, dials control volume, audio balance, transition duration and media jog.\n\n- Any number of OBS Studio instances, named in the property inspector\n- Stream, record, record pause, replay buffer and virtual camera\n- Studio mode, studio transition, scenes and source visibility\n- Audio mute, filters, scene collections and profiles\n- Screenshot, chapter marker, media control and stats\n- Raw request and raw batch for anything the actions do not cover\n- Keys and Stream Deck + dials\n\nRequirements: OBS Studio 30.2 or later with its bundled WebSocket server enabled (Tools > WebSocket Server Settings), Stream Deck 7.1 or later, Windows 10 or 11 (64-bit) or macOS 13 Ventura or later. The plugin only talks to OBS on your own network and collects no data.\n\nListing artwork was created with AI assistance and edited by hand.",
-  "Version": "0.3.1.0",
+  "Version": "0.3.2.0",
   "Icon": "images/plugin",
   "Category": "OBS Remote",
   "CategoryIcon": "images/category",
