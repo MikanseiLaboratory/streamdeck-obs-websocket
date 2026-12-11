@@ -1069,17 +1069,35 @@ async fn press_button(client: &Client, input: &str, property: &str) -> ObsResult
         .map_err(text)
 }
 
+/// Looks a scene item up by source name.
+///
+/// Sent as an untyped request on purpose: OBS 30 answers `GetSceneItemList` with
+/// `sceneItemBlendMode` as a string (`"OBS_BLEND_NORMAL"`), while the generated
+/// response type decodes it as an integer, so the typed call fails with
+/// `invalid type: string, expected i64` and every action that needs an item id
+/// dies before it reaches OBS. Only the two fields used here are read, which
+/// keeps the lookup working across that schema change.
 async fn find_item(client: &Client, scene: &str, source: &str) -> ObsResult<Option<i64>> {
-    let items = client
-        .scene_items()
-        .get_scene_item_list(&GetSceneItemList::new().scene_name(scene))
+    let mut request = serde_json::Map::new();
+    if !scene.trim().is_empty() {
+        request.insert("sceneName".to_string(), json!(scene));
+    }
+    let response = client
+        .raw_request("GetSceneItemList", Value::Object(request))
         .await
         .map_err(text)?;
-    Ok(items
-        .scene_items
-        .into_iter()
-        .find(|item| item.source_name == source)
-        .map(|item| item.scene_item_id))
+    let items = response
+        .get("sceneItems")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok(items.iter().find_map(|item| {
+        let name = item.get("sourceName")?.as_str()?;
+        if name != source {
+            return None;
+        }
+        item.get("sceneItemId")?.as_i64()
+    }))
 }
 
 pub async fn catalog(

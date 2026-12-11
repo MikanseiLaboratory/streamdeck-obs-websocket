@@ -343,9 +343,17 @@ impl AppState {
 
     async fn run_press(&self, context: &str, press: PressKind) {
         let Some(snapshot) = self.key_snapshot(context).await else {
+            tracing::warn!(%context, "action ignored: the key is not registered");
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
+        if targets.is_empty() {
+            tracing::warn!(
+                %context,
+                kind = ?snapshot.kind,
+                "action ignored: no OBS instance is targeted"
+            );
+        }
         let results = join_all(targets.iter().map(|id| {
             let id = id.clone();
             let settings = snapshot.settings.clone();
@@ -396,9 +404,17 @@ impl AppState {
 
     async fn run_rotate(&self, context: &str, ticks: i32) {
         let Some(snapshot) = self.key_snapshot(context).await else {
+            tracing::warn!(%context, "action ignored: the key is not registered");
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
+        if targets.is_empty() {
+            tracing::warn!(
+                %context,
+                kind = ?snapshot.kind,
+                "action ignored: no OBS instance is targeted"
+            );
+        }
         let mut titles = HashMap::new();
         let mut indicators = HashMap::new();
         let mut tbar_positions = HashMap::new();
@@ -515,9 +531,17 @@ impl AppState {
             return;
         }
         let Some(snapshot) = self.key_snapshot(context).await else {
+            tracing::warn!(%context, "action ignored: the key is not registered");
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
+        if targets.is_empty() {
+            tracing::warn!(
+                %context,
+                kind = ?snapshot.kind,
+                "action ignored: no OBS instance is targeted"
+            );
+        }
         if !targets.iter().any(|id| id == instance_id) {
             return;
         }
@@ -851,9 +875,17 @@ impl AppState {
 
     async fn push_catalog(&self, context: &str, field: &str, resource: &str, force: bool) {
         let Some(snapshot) = self.key_snapshot(context).await else {
+            tracing::warn!(%context, "action ignored: the key is not registered");
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
+        if targets.is_empty() {
+            tracing::warn!(
+                %context,
+                kind = ?snapshot.kind,
+                "action ignored: no OBS instance is targeted"
+            );
+        }
         let mut present: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for id in &targets {
             let Ok(client) = self.pool.client(id).await else {
@@ -917,9 +949,17 @@ impl AppState {
         instance: Option<&str>,
     ) {
         let Some(snapshot) = self.key_snapshot(context).await else {
+            tracing::warn!(%context, "action ignored: the key is not registered");
             return;
         };
         let targets = self.targets_for(&snapshot.settings).await;
+        if targets.is_empty() {
+            tracing::warn!(
+                %context,
+                kind = ?snapshot.kind,
+                "action ignored: no OBS instance is targeted"
+            );
+        }
         let id = instance
             .filter(|id| targets.iter().any(|target| target == id))
             .map(str::to_string)

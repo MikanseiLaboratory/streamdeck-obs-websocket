@@ -42,3 +42,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - run: cargo build -p multiobs-plugin --release --bin plugin --target ${{ matrix.target }}
+      - name: Upload the Windows binary for manual checks
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-windows
+          path: target/${{ matrix.target }}/release/plugin.exe
+          if-no-files-found: error
