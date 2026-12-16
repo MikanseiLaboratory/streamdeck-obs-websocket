@@ -10,11 +10,6 @@
   "mark": "stream",
   "render": "crates/multiobs-plugin/src/render.rs",
   "actions": "crates/multiobs-plugin/src/actions.rs",
-  "backdrops": {
-    "hero": "hero-stream.png",
-    "feature": "hero-stream.png",
-    "glow": "icon-backdrop.png"
-  },
   "chips": [
     "Windows",
     "macOS",
